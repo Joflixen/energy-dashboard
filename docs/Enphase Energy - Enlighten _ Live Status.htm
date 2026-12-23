@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta http-equiv="X-UA-Compatible" content="IE=Edge,chrome=IE8">
+    <meta charset="UTF-8">
+      <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+        var otLang = "en";
+        window.OptanonWrapper = function () {
+          if (
+            window.Optanon &&
+            typeof Optanon.changeLanguage === 'function'
+          ) {
+            Optanon.changeLanguage(otLang);
+          }
+        };
+      </script>
+      <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="
+        src="https://cdn.cookielaw.org/scripttemplates/otSDKStub.js"
+        type="text/javascript"
+        charset="UTF-8"
+        data-document-language="true"
+        data-domain-script="019aa229-0405-7414-90c2-351b3e973a2f">
+      </script>
+    <!-- Google Tag Manager -->
+    <!--    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >-->
+    <!--        window.dataLayer = window.dataLayer || [];-->
+    <!--        window.dataLayer.push({-->
+    <!--            'env': ''-->
+    <!--        });-->
+    <!--    </script>-->
+    <!--    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >-->
+    <!--        (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':-->
+    <!--            new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],-->
+    <!--        j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=-->
+    <!--        'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);-->
+    <!--    })(window,document,'script','dataLayer','GTM-WH4KQ6N');</script>-->
+    <!-- End Google Tag Manager -->
+    <meta name="csrf-param" content="authenticity_token" />
+<meta name="csrf-token" content="gXOtE6GFOvaq2H7A_zNnly47sKc9YYNpT01zpkmYPZ4IRJjn0saFH9Q8dwiqhWSKF8sAKfnt73JjEfZNlgprCw" />
+    <title>Enphase Energy - Enlighten | Live Status</title>
+    <meta http-equiv="Content-Type" content="text/html;charset=UTF-8" />
+    <link rel="apple-touch-icon" href="/enlm_assets/images/mobile/Enlighten_icon_57x57.png"/>
+<link rel="apple-touch-icon" sizes="72x72" href="/enlm_assets/images/mobile/Enlighten_icon_72x72.png" />
+<link rel="apple-touch-icon" sizes="76x76" href="/enlm_assets/images/mobile/Enlighten_icon_76x76.png" />
+<link rel="apple-touch-icon" sizes="96x96" href="/enlm_assets/images/mobile/Enlighten_icon_96x96.png" />
+<link rel="apple-touch-icon" sizes="114x114" href="/enlm_assets/images/mobile/Enlighten_icon_114x114.png" />
+<link rel="apple-touch-icon" sizes="120x120" href="/enlm_assets/images/mobile/Enlighten_icon_120x120.png" />
+<link rel="apple-touch-icon" sizes="144x144" href="/enlm_assets/images/mobile/Enlighten_icon_144x144.png" />
+<link rel="apple-touch-icon" sizes="152x152" href="/enlm_assets/images/mobile/Enlighten_icon_152x152.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/enlm_assets/images/mobile/Enlighten_icon_180x180.png" />
+<link rel="apple-touch-icon" sizes="192x192" href="/enlm_assets/images/mobile/Enlighten_icon_192x192.png" />
+<!-- For Chrome for Android: -->
+<link rel="icon" sizes="192x192" href="/enlm_assets/images/mobile/Enlighten_icon_192x192.png">
+    <meta name="description" content="Power production and energy for Residential System">
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" type="image/x-icon" href="/enlm_assets/favicon.ico">
+    <link href='https://fonts.googleapis.com/css?family=Roboto:300,400,500,700,900' rel='stylesheet' type='text/css'>
+    <!--[if (!IE)|(gte IE 8)]><!-->
+<link rel="stylesheet" href="https://enlighten.enphaseenergy.com/manager_assets/e3_common-datauri.css?N/A" media="screen" />
+<!--<![endif]-->
+<!--[if lte IE 7]>
+<link rel="stylesheet" href="https://enlighten.enphaseenergy.com/manager_assets/e3_common.css?N/A" media="screen" />
+<![endif]-->
+    
+    <!--[if (!IE)|(gte IE 8)]><!-->
+<link rel="stylesheet" href="https://enlighten.enphaseenergy.com/manager_assets/e3_print-datauri.css?N/A" media="print" />
+<!--<![endif]-->
+<!--[if lte IE 7]>
+<link rel="stylesheet" href="https://enlighten.enphaseenergy.com/manager_assets/e3_print.css?N/A" media="print" />
+<![endif]-->
+    
+    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  src="https://ajax.googleapis.com/ajax/libs/jquery/3.7.0/jquery.min.js"></script>
+<script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  src="https://code.jquery.com/jquery-migrate-3.4.0.min.js"></script>
+
+<script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+  /**
+    Enphase global namespace [e]
+
+    Should be used to build in a modular OO JavaScript framework 
+    for general support of frontend interactions and to 
+    separate out js code from rails template logic.
+  */
+  var e = e || {};
+  
+  /* Global support for js forms - @TODO remove token from other places (backbone.erb etc...) */
+  e.authenticityToken = "S2pepVEQRnVPWEVPZIYehFnnjbxIYame2efB1XLgQwvCXWtRIlP5nDG8TIcxMB2ZYBc9MoztxYX1u0Q-rXIVng";
+
+  /* support for global popover usage */
+  $(function() {
+    $('.e-popover').each(function() { new npm.Popover(this); });
+  });
+
+  /**
+    Rails js vars export -- Disabled until used
+  */
+
+</script>
+
+
+    <!--[if lt IE 9]>
+        <link rel="stylesheet" href="https://enlighten.enphaseenergy.com/enlm_assets/stylesheets/e3/e3_ie8.css" media="screen" />
+        <script src="https://enlighten.enphaseenergy.com/enlm_assets/javascripts/e3_ie_css3-mediaqueries.js"></script>
+    <![endif]-->
+    <!--[if lt IE 8]>
+        <script src="https://enlighten.enphaseenergy.com/enlm_assets/javascripts/e3_ie7.js"></script>
+    <![endif]-->
+    <!--[if gte IE 9]>
+        <link rel="stylesheet" href="https://enlighten.enphaseenergy.com/enlm_assets/stylesheets/e3/e3_ie9.css" media="screen" />
+    <![endif]-->
+    
+<script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+    $(function() {
+        e.sidebar = new e.Sidebar({
+            url: '/systems/2464206/show_stat_data',
+            autoSelect: false,
+            loading: 'Please wait, loading...',
+            error: 'Sorry, an error has occurred retrieving the requested data.'
+        });
+    });
+</script>
+
+  </head>
+  <body>
+  <!-- Google Tag Manager (noscript) -->
+  <!--  <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-WH4KQ6N"-->
+  <!--                    height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>-->
+  <!-- End Google Tag Manager (noscript) -->
+    
+    
+
+
+
+<script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+    // Original close behavior for non-survey banners
+    var selector = '.enlighten_notice';
+
+  $(selector + ' button').bind('click', function(event) {
+      var target = $(event.target);
+    $.cookie(target.data().cookie, true, { expires: 365, path: '/' });
+    if ($(selector).length === 1) $(selector + 's').remove();
+    else target.parent(selector).remove();
+    });
+</script>
+      <div id='header_container'>
+  <div id='header'>
+    <div id='global-back'><a class="back-button" href="/systems">Systems</a></div>
+    <div id='logo'>
+          <a class="img" href="/systems"></a>
+    </div>
+    <div id="global-menu"><div id="global-menu-button"><span></span></div></div>
+    <div id='header_navbar' class='navbar'>
+  
+  <a class="selected_nav_item" id="systems_link" href="https://enlighten.enphaseenergy.com/manager/dashboard/systems">Systems</a>
+  
+  <a class="nav_item" id="help_link" href="/support?site_id=2464206">Support</a>
+  
+  <a class="nav_item" id="logout_link" href="/logout">Sign Out</a>
+</div>
+
+<script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+  $(document).ready(function() {
+    $('#account_link').click(function(e) {
+      var ab_enabled = true
+      if (ab_enabled) {
+        e.preventDefault();
+        window.location.href = `/manager/account`
+      }
+    })
+  })
+</script>
+
+  </div>
+</div>
+
+    <div class="page"></div>
+    
+    <script src="https://enlighten.enphaseenergy.com/enlm_assets/build/protobuf_bundle.js"></script>
+<script src="https://enlighten.enphaseenergy.com/enlm_assets/javascripts/mqttws31.min.js"></script>
+<script src="https://enlighten.enphaseenergy.com/enlm_assets/javascripts/meter-summary.js"></script>
+
+
+
+<div id="page_header" class="page">
+  
+
+    <div class="breadcrumb_link"><a href="/systems">Systems List</a></div>
+  <div id="title_bar">
+    <div id="page_title">
+      <div class="parent_level">
+        <a href="/systems/2464206">Giralang</a>
+      </div>
+        <div class="current_level"><div id="title">Full System<div class='ui-icon ui-icon-triangle-1-s'></div></div>
+          <div id="title_bar_flyout" class="flyout_menu">
+            <div><a class="selected" href="/systems/2464206">Full System</a></div>
+              <div><span><a class="off" href="/systems/2464206/devices">Devices</a></span></div>
+            <ul>
+                  <li><a class="off" href="/systems/2464206/envoys/206258244">Gateway 122532003395</a></li>
+                  <li><a class="label" href="/systems/2464206/devices">24 Microinverters</a></li>
+                  <li><a class="label" href="/systems/2464206/devices">4 IQ Batteries</a></li>
+                  <li><a class="label" href="/systems/2464206/devices">1 IQ System Controller</a></li>
+                  <li><a class="label" href="/systems/2464206/devices">2 IQ Relays</a></li>
+
+
+
+
+
+
+            </ul>
+              <div class="search"><input type="text" name="term" id="subnav_device_search_field" value="" class="icn" placeholder="Search by Serial #" /></div>
+          </div>
+        </div>
+    </div>
+  </div>
+
+
+    <div class="ui-tabs" id="ui-tabs-id">
+      <ul class="ui-tabs-nav tab_navigation">
+                <li  id="nav_array"><a class="stateLink" href="/systems/2464206/arrays">View</a></li>
+                <li  id="nav_graphs"><a class="stateLink" href="/systems/2464206/graphs">Graph</a></li>
+                <li  id="nav_reports"><a class="stateLink" href="/systems/2464206/reports">Reports</a></li>
+                <li  id="nav_devices"><a class="stateLink" href="/systems/2464206/devices">Devices</a></li>
+                <li  id="nav_events"><a class="stateLink" href="/systems/2464206/events">Events</a></li>
+                <li class='on' id="nav_meter_summary"><a class="stateLink" href="/systems/2464206/meter_summary">Live Status</a></li>
+                <li  id="nav_overview"><a class="stateLink" href="/systems/2464206/overview"><img alt="Summary" title="Summary" class="png" src="https://enlighten.enphaseenergy.com/enlm_assets/images/icons/e3_system_overview.png" /></a></li>
+                <li  id="nav_settings"><a class="stateLink" href="/systems/2464206/details"><img alt="Settings" title="Settings" class="png" src="https://enlighten.enphaseenergy.com/enlm_assets/images/icons/e3_system_settings.png" /></a></li>
+      </ul>
+</div>
+
+</div>
+
+<div id='upper-context-bar' >
+  <div class="page">
+    <div class="upper-context-bar-content">
+
+        <div class="title">Start Live Stream</div>
+    </div>
+  </div>
+</div>
+
+<div class="main_content">
+  <div class="content-area content-area-box meterSummary" id="report_widget">
+   <!--  
+      <div class="popup live-status" style="height: 150px !important;min-height: auto;">
+      <div class="live-status__wrapper">
+        <div class="live-status__header">
+          <div class="live-status__icon-with-text">
+            <div class="live-status__heading-wrapper">
+              <button class="btn btn-grid btn-grid-left live-stream" id="live_stream">Grid Status</button>
+            </div>
+          </div>
+        </div>
+        <div class="live-status__body">
+            <div id="enpower-sec">
+              <div class="live-status__grid-connectivity">
+                <div class="live-status__icon-with-text">
+                  <div>
+                    <img class="stat-icon" id="grid_relay_icon" src="/enlm_assets/images/svg/energyGridConnected.svg">
+                  </div>
+                  <div class="live-status__heading-wrapper">
+                    <p class="live-status__heading" id="grid_relay_title">Grid connectivity</p>
+                    <p class='live-status__system-grid-status-text' id="grid_relay_label">
+                      System is connected to Grid
+                    </p>
+                  </div>
+                </div>
+                <div class="live-status__grid-switch">
+                  <div class="toggle-switch">
+                    <div class="toggle-switch__label" id="intertie_status"></div>
+                    <label class="switch">
+                      <input type="checkbox" id="grid_relay_button" value="">
+                      <span class="slider round"></span>
+                    </label>
+                  </div>
+                  <div class="toggle-switch-loader">
+                    <img src="/enlm_assets/images/icons/e3_ajax_loader_large.gif" />
+                  </div>
+                </div>
+              </div>
+            </div>
+        </div>
+        <div class="live-status__loader">
+          <img src="/enlm_assets/images/icons/e3_ajax_loader_large.gif" />
+          <p>Connecting to Envoy...</p>
+        </div>
+      </div>
+      </div>
+     -->
+    <iframe src="https://enlighten.enphaseenergy.com/mobile/2464206/external/live-status?externalSource=enlm&_enlighten_4_session=f9d92f3a8b0cfe652c337ee0f91a99dd" height="700px" width="100%"></iframe>
+  </div>
+  
+<div id="stats_column">
+  <div class="side-bar">
+    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+    $(function() {
+        $("#help_data_upload").click(function(){
+            if(typeof(GraphView) != 'undefined' && GraphView.settings.multi_phase_capable) $('#help_data_upload_content').removeClass('hidden');
+            hideShowFlyoutMenu("#drp_help_data_upload_content","#help_data_upload");
+        });
+    });
+    $(function() {
+        $("#ct_side_bar_help_trigger").click(function () {
+            hideShowFlyoutMenu("#ct_side_bar_help_content", "#ct_side_bar_help_trigger");
+        });
+    });
+    $(function() {
+        $("#34004_reason_help_trigger").click(function () {
+            hideShowFlyoutMenu("#34004_reason_help_content", "#34004_reason_help_trigger");
+        });
+    });
+    $(function(){
+      $("#power_off_by_command_help_trigger").click(function(){
+          $('#power_off_by_command_help_content').css("display","block")
+      })
+    })
+    $(function(){
+        $("#g100_reason_help_trigger").click(function(){
+            console.log("g100_reason_help_trigger click")
+            $('#g100_reason_help_content').css("display", "block")
+        })
+    })
+    $(document).mouseup(function(e) {
+        var containerIds = ["power_off_by_command_help_content", "g100_reason_help_content"];
+        var clickedElement = $(e.target);
+        // Check if the clicked element is not one of the containers or their descendants
+        if (!containerIds.some(function(id) {
+            var container = $("#" + id);
+            return container.is(clickedElement) || container.has(clickedElement).length > 0;
+        })) {
+            // Hide the containers
+            containerIds.forEach(function(id) {
+                $("#" + id).hide();
+            });
+        }
+    });
+</script>
+
+<div id="upper-side-bar">
+  <div id="upper-container">
+      <div id="pcu_count" class="device_count site_info">
+        24 Microinverters
+      </div>
+
+    
+
+      <div id="encharge_count" class="device_count site_info">
+        4 IQ Batteries
+      </div>
+
+      <div id="enpower_count" class="device_count site_info">
+        1 IQ System Controller
+      </div>
+
+
+      <div id="nsr_count" class="device_count site_info">
+        2 IQ Relays
+      </div>
+
+
+
+
+    <div id="emu_count" class="device_count site_info emu">
+      1 Gateway
+      <span class="connection_type">
+            <img srcset="/enlm_assets/images/icons/e3_icon_connected_ethernet.png 1x, /enlm_assets/images/icons/e3_icon_connected_ethernet@2x.png 2x" alt="Ethernet" title="Ethernet" src="https://enlighten.enphaseenergy.com/enlm_assets/images/icons/e3_icon_connected_ethernet.png" />
+          Ethernet
+      </span>
+    </div>
+
+
+    <div id="site_location" class="site_info location_info">
+      Giralang, ACT
+    </div>
+    
+    <div id="weather" class="weather"><span class="wx"></span>
+
+</div>
+  </div>
+
+    <div class="status">
+      <img title="Normal" class="status_icon" src="https://enlighten.enphaseenergy.com/enlm_assets/images/icons/e3_icon_sqr_normal.png" width="18" height="15" />
+      Normal
+        <div class="em_grid_status">
+          <div class="grid-status__wrapper">
+            <div class="grid-status">
+                <span class="onGrid"></span>
+            </div>
+            <div class="grid-status-text">On Grid</div>
+          </div>
+        </div>
+    </div>
+</div>
+    <div id="sidebar_current_level">Full System</div>
+    <div id="side-bar-tabs" class="ui-tabs">
+        <ul class="ui-tabs-nav">
+            <li><a href="#summary">Energy</a></li>
+            <li><a href="#sidebar-status">Status</a></li>
+        </ul>
+        <div class="clear"></div>
+        <div id="summary" class="tab-data ui-tabs-hide">
+        <div class="loading"><div class="preloader preloader_sm"></div> <div>Please wait, loading...</div></div></div>
+          <div id="device-details-path" class="hidden">/systems/2464206/device_details</div>
+        <div id="sidebar-status" class="tab-data ui-tabs-hide">
+          <div class="loading">
+            <div class="preloader preloader_sm"></div>
+            <div>Please wait, loading...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+
+<script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+  $(document).ready(function(){
+    var timeOutIntervalId = "";
+    var counterIntervalId = "";
+    showEnvoyConnecting(false);
+    var isLivestreamStarted = false;
+    var showGridConnect = true
+    var showToggle = true;
+    var currState = "";
+    var envoy_serial_number = "122532003395" || null;
+    $('#enpower-sec').hide()
+    $("#live_stream_counter").hide()
+    $("#live_stream").on("click",function(){
+      $("#live_stream").attr("disabled", true);
+      isLivestreamStarted = false;
+      if (envoy_serial_number) {
+        meterSummary.data(null, envoy_serial_number, updateView)
+      }
+    });
+      if (envoy_serial_number) {
+        $("#live_stream").click();
+      }
+    $("#grid_relay_button").on("click",function(){
+      var state = $("#grid_relay_button").val();
+      if (envoy_serial_number && state) {
+        showToggle = false;
+        currState = state;
+        console.log("Current grid button state: ",state);
+        meterSummary.intertie(envoy_serial_number, state);
+        showGridToggle(false, null);
+        setTimeout(function(){ showToggle = true }, 10000);
+      }
+    });
+
+    function updateView(response) {
+      clearAllIntervelExcept(counterIntervalId);
+      if(response.error) {
+        $('.stat-icon-default').show();
+        $('.stat-icon-hidden').hide();
+        $("#live_stream").attr("disabled", false);
+        $('#enpower-sec').hide();
+        return;
+      }
+      var meterData = response.data
+      if (meterData.gridRelay == 'OPER_RELAY_OPEN' || meterData.gridRelay == "OPER_RELAY_OFFGRID_AC_GRID_PRESENT" || meterData.gridRelay == "OPER_RELAY_OFFGRID_READY_FOR_RESYNC_CMD") {
+        meterData.grid_relay_label = 'System is OFF Grid';
+        meterData.intertie_status = 'OFF Grid';
+        $("#grid_relay_label").addClass("disconnected");
+        $("#grid_relay_icon").attr("src","/enlm_assets/images/svg/energyGridDisconnected.svg");
+        $("#grid_relay_title").html("OFF Grid");
+        if(meterData.gridRelay == 'OPER_RELAY_OPEN' && (showToggle || currState != meterData.gridRelay )) {
+            showGridToggle(true, false)
+        }
+      } else if (meterData.gridRelay == 'OPER_RELAY_CLOSED') {
+        meterData.grid_relay_label = 'System is ON Grid';
+        meterData.intertie_status = 'ON Grid';
+        $("#grid_relay_label").removeClass("disconnected");
+        $("#grid_relay_icon").attr("src","/enlm_assets/images/svg/energyGridConnected.svg");
+        $("#grid_relay_title").html("ON Grid");
+        if(showToggle || currState != meterData.gridRelay ) {
+            showGridToggle(true, true)
+        }
+      } else {
+        meterData.grid_relay_label = 'Grid status unknown';
+        meterData.intertie_status = '';
+        $("#grid_relay_label").removeClass("disconnected");
+        $("#grid_relay_icon").attr("src","/enlm_assets/images/svg/energyGridUnknown.svg");
+        $(".toggle-switch").hide();
+        $(".toggle-switch-loader").hide();
+        $("#grid_relay_title").html("Grid connectivity");
+      }
+      console.log('updating view with', meterData)
+      var options = { grid_relay_label: meterData.grid_relay_label, intertie_status: meterData.intertie_status };
+      $('#enpower-sec').show();
+      $("#live_stream").attr("disabled", true);
+      var duration = response.liveStreamDuration;
+      showEnvoyConnecting(false);
+      timeOutIntervalId =  connectionTimeOut(new Date());
+      updateDataModel(meterData, options);
+      if (!isLivestreamStarted) {
+        counterIntervalId = setCounter(duration, meterData, options, response.client)
+      }
+      isLivestreamStarted = true;
+    }
+
+    function clearAllIntervelExcept(intervalId) {
+       var highestTimeoutId = setInterval(";");
+      for (var i = 0 ; i < highestTimeoutId ; i++) {
+        if(i != intervalId) clearInterval(i);
+      }
+    }
+
+    function connectionTimeOut(date) {
+      var intervalId = setInterval(function() {
+        var timeDiff = getTimeDifferenceInSeconds(date);
+        if(timeDiff > 5) {
+          clearInterval(intervalId);
+          showEnvoyConnecting(true);
+          return;
+        } else {
+          showEnvoyConnecting(false);
+        }
+      }, 1000);
+      return intervalId;
+    }
+
+    function showEnvoyConnecting(canShow) {
+      if(canShow) {
+        $('.live-status__loader').show();
+        $('.live-status__body').hide();
+      } else {
+        $('.live-status__loader').hide();
+        $('.live-status__body').show();
+
+      }
+    }
+
+    function showGridToggle(canShow, toggleButton) {
+        if(canShow) {
+            $(".toggle-switch").show();
+            $(".toggle-switch-loader").hide();
+            $(".grid-status__wrapper > .grid-status-text, .grid-status__wrapper > .grid-status > span").show();
+            $("#grid_relay_button").prop("checked", toggleButton);
+            if(toggleButton){
+              $(".grid-status__wrapper > .grid-status-text").html("ON Grid");
+              $(".grid-status__wrapper > .grid-status > span").removeClass("offGrid").addClass("onGrid");
+            }else{
+              $(".grid-status__wrapper > .grid-status-text").html("OFF Grid");
+              $(".grid-status__wrapper > .grid-status > span").removeClass("onGrid").addClass("offGrid");
+            }
+        } else {
+            $(".grid-status__wrapper > .grid-status-text, .grid-status__wrapper > .grid-status > span").hide();
+            $(".toggle-switch").hide();
+            $(".toggle-switch-loader").show();
+        }
+    }
+
+    function getTimeDifferenceInSeconds(checkDate) {
+      var currentDate = new Date().getTime();
+      return Math.floor((currentDate - checkDate.getTime()) / 1000);
+    }
+
+    function setCounter(duration, meterData, options, client) {
+      $("#live_stream_counter").show();
+      var intervalID = setInterval(function() {
+          duration = duration - 1;
+          if(duration > 0) {
+            $("#live_stream_counter_text").html(duration);
+          } else {
+            //ENLM-1809: Cause - Connection is already closed by server.
+            //FIX: Check the client connection i.e. websocket connection state before closing it.
+            if(client.isConnected()){
+              client.disconnect();
+            }
+            $('#enpower-sec').hide();
+            $("#live_stream_counter").hide()
+            $("#live_stream").attr("disabled", false);
+            showEnvoyConnecting(false);
+            updateDataModel(null, options);
+            $('.stat-icon-default').show();
+            $('.stat-icon-hidden').hide();
+            clearInterval(intervalID);
+          }
+        }, 1000);
+        return intervalID;
+    }
+
+    function updateDataModel(meterData, options) {
+      var solar, home, battery, grid, charge, discharge, gridRelay, imported, exported, noiseValue = 100;
+      if (meterData) {
+        solar = meterData.pv ? meterData.pv.aggPMw : 0;
+        home = meterData.load ? meterData.load.aggPMw: 0;
+        battery = meterData.storage ? meterData.storage.aggPMw: 0;
+        grid = meterData.grid ? meterData.grid.aggPMw : 0;
+        gridRelay = meterData.gridRelay;
+        charge = battery < 0 ? battery : 0;
+        discharge = battery > 0 ? battery : 0;
+        isONGrid = meterSummary.isONGrid(gridRelay, showGridConnect);
+        imported = grid > 0 ? grid : 0; // +ve
+        exported = grid < 0 ? grid : 0; // -ve
+
+        var solarVal = meterSummary.convertValue(solar);
+        var homeVal = meterSummary.convertValue(home);
+        var chargeVal = meterSummary.convertValue(charge);
+        var dischargeVal = meterSummary.convertValue(discharge);
+        var batteryVal = meterSummary.convertValue(battery);
+        var gridVal = meterSummary.convertValue(grid);
+        var importedVal = meterSummary.convertValue(imported);
+        var exportedVal = meterSummary.convertValue(exported);
+
+        if(noiseValue !== 0 && (solarVal + importedVal + dischargeVal) !== (homeVal+ exportedVal +chargeVal))
+        {
+          var solarVal = meterSummary.convertValue(solar, 0);
+          var homeVal = meterSummary.convertValue(home, 0);
+          var chargeVal = meterSummary.convertValue(charge, 0);
+          var dischargeVal = meterSummary.convertValue(discharge, 0);
+          var batteryVal = meterSummary.convertValue(battery, 0);
+          var gridVal = meterSummary.convertValue(grid, 0);
+          var importedVal = meterSummary.convertValue(imported, 0);
+          var exportedVal = meterSummary.convertValue(exported, 0);
+        }
+        updateArrowDirection(solarVal, homeVal, chargeVal, dischargeVal, isONGrid, batteryVal, gridVal, importedVal, exportedVal, gridRelay, options);
+      } else {
+        // This is to set into default state.
+        updateDefaultLiveStatus(0)
+      }
+    }
+
+    function updateDefaultLiveStatus(value) {
+      $("#direction_grid").html('Grid');
+      $("#direction_storage").html('Storage');
+      $("#direction_solar").html('Solar');
+      $("#direction_home").html('Home');
+
+      $("#meter_summary_pv").html(value);
+      $("#meter_summary_load").html(value);
+      $("#meter_summary_grid").html(value);
+      $("#meter_summary_battery").html(value);
+      $("#grid_relay_button").val('');
+      $("#intertie_status").html('');
+      $("#grid_relay_label").html('');
+      $("#grid_relay_title").html('Grid connectivity');
+    }
+
+    function updateArrowDirection(solar, home, charge, discharge, isONGrid, battery, grid, imported, exported, gridRelay, options) {
+      var wsData = {}
+      var batteryToHome = Math.min(discharge, home)
+      var gridToHomeConnected = Math.min(home - batteryToHome, imported)
+      var solarToBattery = Math.min(solar , charge)
+      var solarToHome = Math.min(solar - solarToBattery, home - batteryToHome - gridToHomeConnected)
+      var gridToBattery = Math.min(imported - gridToHomeConnected, charge - solarToBattery)
+      var solarToGrid = Math.min(solar - solarToBattery - solarToHome, exported)
+      var batteryToGrid = Math.min(discharge - batteryToHome, exported - solarToGrid)
+
+      wsData.isSolarToHome = solarToHome > 0
+      wsData.isSolarToBattery = solarToBattery > 0 // -ve Charging
+      wsData.isSolarToGrid = solarToGrid > 0 // -ve Exporting
+      wsData.isBatteryToHome = batteryToHome > 0 // +ve Discharging
+      wsData.isBatteryToGrid = batteryToGrid > 0
+      wsData.isGridToHomeConnected = gridToHomeConnected > 0 // if grid is on - +ve Importing
+      wsData.isGridToBattery = gridToBattery > 0 // +ve Importing
+
+      var solarVal = solar ? solar : 0
+      var homeVal = home ? home : 0
+      var batteryVal = battery ? battery : 0
+      var gridVal = grid ? grid : 0
+
+      $("#meter_summary_pv").html(meterSummary.dispalyValue(solarVal));
+      $("#meter_summary_load").html(meterSummary.dispalyValue(homeVal));
+      $("#meter_summary_grid").html(meterSummary.dispalyValue(gridVal));
+      $("#meter_summary_battery").html(meterSummary.dispalyValue(batteryVal));
+
+      $("#direction_grid").html(meterSummary.getGridLabel(isONGrid, imported, exported));
+      $("#direction_storage").html(meterSummary.getBatteryLabel((batteryVal !== 0 ? charge : 0), (batteryVal !== 0 ? discharge : 0)));
+      $("#direction_solar").html("Producing");
+      $("#direction_home").html("Consuming");
+
+      wsData.isSolarToHome ? $('#solar_home').show() : $('#solar_home').hide();
+      isONGrid && wsData.isSolarToGrid ? $('#solar_grid').show() : $('#solar_grid').hide();
+      wsData.isBatteryToHome ? $('#battery_home').show() : $('#battery_home').hide();
+      isONGrid && wsData.isGridToHomeConnected ? $('#grid_home').show() : $('#grid_home').hide();
+      wsData.isSolarToBattery ?  $('#solar_battery').show() : $('#solar_battery').hide();
+
+      if (wsData.isGridToBattery) {
+        isONGrid ? $('#grid_battery').show() : $('#grid_battery').hide();
+        $('#battery_grid').hide();
+      } else if(wsData.isBatteryToGrid) {
+        isONGrid ? $('#battery_grid').show() : $('#battery_grid').hide();
+        $('#grid_battery').hide();
+      } else {
+        $('#battery_grid').hide();
+        $('#grid_battery').hide();
+      }
+
+      $("#grid_relay_button").val(gridRelay);
+      $("#intertie_status").html(options.intertie_status);
+      $("#grid_relay_label").html(options.grid_relay_label);
+    }
+  });
+</script>
+
+
+    
+    <div id='footer_container'>
+  <footer id='footer'>
+    <a id="myenlighten-link" class="action-button2" target="_blank" href="/web/2464206?v=3.4.0?osv=1">View in MyEnphase <img alt="" src="https://enlighten.enphaseenergy.com/enlm_assets/images/icons/e3_icon_myenl_new_window.png" width="12" height="12" /></a>
+    <a id="mobile-switch" class="action-button2" href="/systems/2464206/meter_summary.html?mobile=0">Enlighten Manager (full site)</a>
+    <div id='footer_buttons'>
+      
+  <!-- Desktop language selection -->
+  <ul id="language_info">
+      <li>
+        <a class="lang_active selected" href="/systems/2464206/meter_summary?locale=en">English</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=en-AU">English (Australia)</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=fr">Français</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=it">Italiano</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=de">Deutsch</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=es">Español</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=nl">Nederlands</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=ja">日本語</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=pt">Português</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=pl">Polskie</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=da">Dansk</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=sv">Svenska</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=fi">Suomeksi</a>
+      </li>
+      <li>
+        <a class="" href="/systems/2464206/meter_summary?locale=nb">Norsk</a>
+      </li>
+  </ul>
+
+
+    </div>
+    <a popup="true" class="img" title="Visit the Enphase Energy website" target="blank" id="enphase_logo" href="http://enphase.com/"></a>
+    <div id='copyright'>
+      &copy; 2008-2026 Enphase Energy Inc. All rights reserved.
+    </div>
+    <div id="footer_links">
+      <a href="https://enphase.com/legal/privacy-policy" target="blank">Privacy</a> | <a href="https://enphase.com/legal/terms-service" target="blank">Terms</a> | <a href="javascript:void(0);" id="footer_secure_privacy_id">Settings / Do not sell or share my personal information</a>
+    </div>
+
+  </footer>
+  
+  <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+      var _gaq = _gaq || [];
+      setTimeout(function() {_gaq.push(['_setAccount', 'UA-2434165-3'])},0);
+      setTimeout(function() {_gaq.push(['_trackPageview'])},0);
+      setTimeout(function() {_gaq.push(['_setCustomVar',
+        1,                // This custom var is set to slot #1.  Required parameter.
+        'User Type',    // The name of the custom variable.  Required parameter.
+        'owner',        // The value of the custom variable.  Required parameter.
+        1                 // Sets the scope to visitor-level.  up to 5 visitor levels.
+      ])},0);
+      (function() {
+        var ga = document.createElement('script'); ga.type = 'text/javascript'; ga.async = true;
+        ga.src = ('https:' == document.location.protocol ? 'https://ssl' : 'http://www') + '.google-analytics.com/ga.js';
+        var s = document.getElementsByTagName('script')[0]; s.parentNode.insertBefore(ga, s);
+      })();
+</script>
+</div>
+
+    <script src="/manager_assets/e3_basic.js?N/A"></script>
+    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+      I18n.defaultLocale = 'en';
+      I18n.locale = "en";
+      I18n.fallbacks = true;
+    </script>
+    <script src="https://enlighten.enphaseenergy.com/enlm_assets/javascripts/tms_translation_loader.js"></script>
+    
+    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+      $(function() {
+        // Load TMS translations after I18n is initialized
+          if (window.TmsTranslationLoader) {
+            TmsTranslationLoader.init({
+              endpoint: '/app/tms_cdn/public/translations/772e145c-b624-4c93-878d-54d02f044af0.json',
+              lastModifiedKey: 'production_enlm_mvc_tms_last_modified',
+              deployTime: '1797903748',
+              logPrefix: '[TMS][MVC]'
+            });
+          }
+      });
+    </script>
+      <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+       window.build_environment = "production";
+       window.chatWidgetSettings = {
+            userId: "2160031",
+            userName: "James Mouat",
+            userEmail: "james.m.mouat@gmail.com",
+            userCompanyName: "",
+            userCompanyId: "",
+            authToken: null,
+            enlightenSessionId: "f9d92f3a8b0cfe652c337ee0f91a99dd",
+            siteId: "",
+            sessionId: "",
+            userPersona: "installer",          // "homeowner", "installer", or "guest"
+            locale: "en",    // e.g. "en-US", "fr-CA", "en-UK"             // e.g. "USA", "India", "CA-ON"
+            userDeviceType: "desktop",         // "desktop", "mobile", "tablet"          // 8-digit Enlighten Site ID (number)
+            chatReferrerApp: "ENLM",           // e.g. "ENHO", "ITK", "Salesforce"
+            chatReferrerPage: window.location.origin,       // e.g. "Support", "Contact us", or full URL
+            appVersion: "v3.2.1",              // Hosting app version string
+            referralCampaign: "summerSale2025", // Marketing campaign tag
+            ipAddress: "192.0.2.1",            // User IP address (string)
+            userConsentGiven: true,            // boolean consent
+            customMetadata: {                  // optional key-value metadata object
+                key1: "val1",
+                key2: "val2"
+            }
+        };
+      </script>
+    
+  <!-- Date Picker Menu Javascript -->
+  
+
+  <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+    // call this while loading the page, so the call to daterangepicker can see the localized CultureInfo
+
+    $.localise(['daterangepicker.jQuery'], {
+      path: 'https://enlighten.enphaseenergy.com/enlm_assets/javascripts/localization/',
+      language: 'en'
+    });
+    var activeTab = 'meter_summary';
+    var activeView = '';
+    $(function() {
+      $("#subnav_device_search_field").catcomplete({
+        appendTo: "#title_bar_flyout .search",
+        source: "/systems/2464206/find_devices_by_serial_number",
+        minLength: 2,
+        delay: 500,
+        select: function(event, ui) {
+          if (ui.item.url) window.location = ui.item.url;
+        },
+        search: function(event, ui) {
+          $('#subnav_device_search_field').removeClass('icn');
+        },
+        open: function(event, ui) {
+          $('#subnav_device_search_field').addClass('icn');
+        }
+      });
+      $('input[placeholder]').placeholder(); // Interferes on iPhone mobile for some reason
+
+      $(".datepicker").bind('keydown', function(e) {
+        // This prevents the default behavior of browsers of going back to the previous page when a disabled text box has focus and the backspace button is pressed.
+        e.preventDefault();
+      });
+
+      $("#title_bar .current_level #title").click(function(){
+        hideShowFlyoutMenu("#title_bar_flyout", "#title_bar .current_level");
+      });
+
+    });
+
+  </script>
+<script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+  // autoload
+  new e.Weather({
+    siteId: 2464206,
+    target: $('.wx')
+  });
+</script>
+    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+        $(function() {
+            $("#global-menu-button").click(function(e){
+                if($("#header_navbar").is(":visible")) {
+                    $("#header_navbar").slideUp(100);
+                    $("body.mobile > div").unbind("click");
+                } else {
+                    $("#header_navbar").slideDown(100);
+                    e.stopImmediatePropagation();
+                    $("body.mobile > div").bind("click", function(event){
+                      $("#global-menu-button").trigger("click");
+                    });
+                }
+            });
+            if((/[?&]platform=itk/).test(document.URL)){
+              $('div#header_container').hide();
+            }
+        });
+    </script>
+    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po="  type="text/javascript">
+        $(function() {
+            if((/[?&]platform=itk/).test(document.URL)){
+              $('div#footer_container').hide();
+            }
+        });
+    </script>
+
+    <script src="https://enlighten.enphaseenergy.com/enlm_assets/javascripts/secure_privacy.js"></script>
+    <script src="https://enlighten.enphaseenergy.com/enlm_assets/javascripts/ai_chatbot.js"></script>
+    <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+      (function() {
+        const env = 'production';
+        let widgetLoaderUrl;
+        
+        if(env === 'integration') {
+          widgetLoaderUrl = "https://eaa-intg.enphaseenergy.com/widgetLoader.js";
+        } else if(env === 'qa2') {
+          widgetLoaderUrl = "https://eaa-qa.enphaseenergy.com/widgetLoader.js";
+        } else if(env === 'preprod') {
+          widgetLoaderUrl = "https://eaa-preprod.enphaseenergy.com/widgetLoader.js";
+        } else if(env === 'production') {
+          widgetLoaderUrl = "https://eaa.enphaseenergy.com/widgetLoader.js";
+        } else {
+          widgetLoaderUrl = "https://eaa-dev.enphaseenergy.com/widgetLoader.js";
+        }
+        
+        const script = document.createElement('script');
+        script.src = widgetLoaderUrl;
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      })();
+    </script>
+      <!-- Session token refresh module - keeps the embedded Assistant's token fresh -->
+      <script src="/service/enlm_ms/api_internal/session_refresh.js"></script>
+      <script nonce="Peah1eueYovh7cQI7LdXgw8pHuN8G8hoQodQutAB8Po=" >
+        (function() {
+          if (!window.SessionRefresh) { return; }
+          const env = 'production';
+          let eaaOrigin;
+          if (env === 'integration') {
+            eaaOrigin = 'https://eaa-intg.enphaseenergy.com';
+          } else if (env === 'qa2') {
+            eaaOrigin = 'https://eaa-qa.enphaseenergy.com';
+          } else if (env === 'preprod') {
+            eaaOrigin = 'https://eaa-preprod.enphaseenergy.com';
+          } else if (env === 'production') {
+            eaaOrigin = 'https://eaa.enphaseenergy.com';
+          } else {
+            eaaOrigin = 'https://eaa-dev.enphaseenergy.com';
+          }
+          window.SessionRefresh.init({
+            refreshEndpoint: '/service/enlm_ms/api_internal/session_token/refresh',
+            logoutUrl: 'https://enlighten.enphaseenergy.com/logout',
+            tokenCookieName: 'enlighten_manager_token_production',
+            eaaOrigins: [eaaOrigin],
+            refreshBeforeExpiryMs: 1800000,
+            idleLimitMs: 604800000,
+            idleCheckIntervalMs: 60000,
+            logPrefix: '[SessionRefresh][MVC]',
+            // Keep the Assistant's launch token fresh: chatWidgetSettings.enlightenToken
+            // is read when the widget (re)launches, but is populated once at page load.
+            // On each refresh, update it in place so a later relaunch on a long-lived
+            // page uses the fresh token (an already-open widget gets it via postMessage).
+            onTokenRefreshed: function (token) {
+              if (token && window.chatWidgetSettings) {
+                window.chatWidgetSettings.enlightenToken = token;
+              }
+            }
+          });
+        })();
+      </script>
+  </body>
+</html>
