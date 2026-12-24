@@ -237,7 +237,12 @@ def live():
                     candidates = [v for v in (historical, phases[phase]) if v is not None]
                     peaks[phase] = max(candidates) if candidates else None
             result['phase_peak_w'] = peaks
-            values = [value for value in peaks.values() if value is not None]
+            averages = state['db'].execute('''SELECT AVG(phase_a_w), AVG(phase_b_w), AVG(phase_c_w)
+                FROM phase_samples WHERE gateway_id=? AND timestamp>=? AND timestamp<=?''',
+                (site, (now-timedelta(minutes=5)).isoformat(), now.isoformat())).fetchone()
+            values = [average if average is not None else phases[phase]
+                      for phase, average in zip('ABC', averages) if phase in phases]
+            values = [value for value in values if value is not None]
             if values:
                 increment = state['phase_increment_kw'] * 1000
                 result['phase_scale_w'] = max(1, math.ceil(max(values)/increment))*increment

@@ -170,7 +170,7 @@ function renderPhaseLoads(data){
     const names=phases&&typeof phases==='object'&&!Array.isArray(phases)?Object.keys(phases).sort():[];
     const valid=names.length>=1&&names.length<=3&&names.every((name,index)=>name==='ABC'[index]&&
         (phases[name]===null||(Number.isFinite(phases[name])&&phases[name]>=0)));
-    const validScale=Number.isFinite(scale)&&scale>0&&valid&&names.every(name=>phases[name]===null||phases[name]<=scale);
+    const validScale=Number.isFinite(scale)&&scale>0&&valid;
     el('phase-scale').textContent=validScale?(scale/1000).toFixed(0)+' kW':'';
     if(valid)el('phase-scale').style.left='calc('+(100*(2*names.length-.5)/(2*names.length+1))+'% + 6px)';
     el('phase-message').hidden=valid&&validScale;
@@ -182,7 +182,7 @@ function renderPhaseLoads(data){
         column.setAttribute('aria-label','Phase '+name+' consumption '+(value===null?'unavailable':fmt(value)));
         label.className='phase-name';label.textContent=name;
         track.className='phase-track';track.setAttribute('aria-hidden','true');
-        fill.className='phase-fill';fill.style.height=validScale&&value!==null?(100*value/scale)+'%':'0%';track.append(fill);
+        fill.className='phase-fill';fill.style.height=validScale&&value!==null?Math.min(100,100*value/scale)+'%':'0%';track.append(fill);
         reading.className='phase-value';reading.textContent=value===null?'—':fmt(value);
         column.append(label,track,reading);return column;
     }):[]));
