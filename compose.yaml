@@ -1,7 +1,7 @@
 services:
   dashboard:
     build: .
-    ports: ["127.0.0.1:8000:8080"]
+    ports: ["8000:8080"]
     environment:
       DB_PATH: /data/energy.db
     volumes:

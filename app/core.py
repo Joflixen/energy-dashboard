@@ -16,6 +16,18 @@ def nested(obj,*keys):
         obj=obj.get(k)
     return obj
 
+def phase_loads(meters):
+    count=meters.get('phase_count') if isinstance(meters,dict) else None
+    load=meters.get('load') if isinstance(meters,dict) else None
+    if type(count) is not int or count not in (1,2,3):
+        return None
+    if not isinstance(load,dict): load={}
+    result={}
+    for phase in 'abc'[:count]:
+        value=num(load.get('agg_p_ph_'+phase+'_mw'))
+        result[phase.upper()]=value/1000 if value is not None and value>=0 else None
+    return result
+
 def normalise(payload,source,kind='live'):
     if kind=='live':
         meters=payload.get('meters') or {}
@@ -28,7 +40,7 @@ def normalise(payload,source,kind='live'):
         if soc is None: soc=num(nested(payload,'battery','soc'))
         if soc is None: soc=num(nested(payload,'storage','soc'))
         if soc is not None and not 0<=soc<=100: soc=None
-        return dict(gateway_id=source,timestamp=timestamp(),solar_w=power('pv'),load_w=power('load'),grid_w=power('grid'),battery_w=power('storage'),battery_soc=soc,battery_capacity_kwh=num(nested(payload,'battery','usable_capacity_kwh')))
+        return dict(gateway_id=source,timestamp=timestamp(),solar_w=power('pv'),load_w=power('load'),grid_w=power('grid'),battery_w=power('storage'),battery_soc=soc,battery_capacity_kwh=num(nested(payload,'battery','usable_capacity_kwh')),phase_load_w=phase_loads(meters))
     if kind=='energy':
         solar=num(nested(payload,'production','pcu','wattsNow'))
     elif kind=='production_v1':
@@ -48,10 +60,40 @@ RESOURCES={
     'energy':('/ivp/pdm/energy','json'),
     'inverters':('/api/v1/production/inverters','json'),
     'live':('/ivp/livedata/status','json'),
+    'inventory':('/ivp/ensemble/inventory','json'),
     'consumption':('/ivp/meters/reports/consumption','json'),
     'grid':('/ivp/meters/gridReading','json'),
     'production_json':('/production.json','json'),
 }
+
+def normalise_batteries(inventory):
+    if not isinstance(inventory,list):
+        raise ValueError('Invalid battery inventory')
+    devices=[]
+    for group in inventory:
+        if not isinstance(group,dict):
+            raise ValueError('Invalid battery inventory')
+        if group.get('type')=='ENCHARGE':
+            rows=group.get('devices')
+            if not isinstance(rows,list) or any(not isinstance(row,dict) for row in rows):
+                raise ValueError('Invalid battery inventory')
+            devices.extend(rows)
+    devices.sort(key=lambda device:str(device.get('serial_num') or ''))
+    batteries=[]
+    stored=[]
+    for device in devices:
+        communicating=device.get('communicating') is not False
+        soc=num(device.get('percentFull')) if communicating else None
+        if soc is not None and not 0<=soc<=100: soc=None
+        capacity=num(device.get('encharge_capacity'))
+        led=device.get('led_status')
+        status=({12:'charging',13:'discharging',14:'idle',15:'idle',16:'idle',17:'idle'}.get(led,'other')
+                if communicating and isinstance(led,int) and not isinstance(led,bool) else 'other')
+        reported=num(device.get('last_rpt_date'))
+        batteries.append({'soc':soc,'state':status,'last_reported':reported if reported and reported>0 else None})
+        stored.append(capacity*(soc/100) if capacity is not None and capacity>0 and soc is not None else None)
+    total=sum(stored) if stored and all(v is not None for v in stored) else None
+    return {'batteries':batteries,'stored_wh_estimate':total if total is not None and math.isfinite(total) else None}
 
 class Gateway:
     def __init__(self,c):
@@ -106,7 +148,7 @@ def aggregate(records,configs,battery_cfg=None):
     reserve=float(battery_cfg.get('reserve_percent',10));runtime=None
     if soc is not None and capacity is not None and power is not None and power > 50:
         runtime=max(0,(soc-reserve)/100*float(capacity)/(power/1000))
-    result=dict(solar_w=sum(solar) if solar else None,load_w=site['load_w'] if site else None,grid_w=site['grid_w'] if site else None,battery_present=b is not None,battery_soc=soc,battery_w=power,battery_runtime_hours=runtime,gateways=records)
+    result=dict(solar_w=sum(solar) if solar else None,load_w=site['load_w'] if site else None,grid_w=site['grid_w'] if site else None,phase_load_w=site.get('phase_load_w') if site else None,battery_present=b is not None,battery_soc=soc,battery_w=power,battery_runtime_hours=runtime,gateways=records)
     result.update(estimate_flow_routes(result))
     return result
 
@@ -114,20 +156,21 @@ def estimate_flow_routes(reading):
     solar,load,grid=(reading.get(k) for k in ('solar_w','load_w','grid_w'))
     battery=reading.get('battery_w') if reading.get('battery_present') else 0
     if any(v is None or not math.isfinite(v) for v in (solar,load,grid,battery)):
-        return {'flow_status':'incomplete','flow_routes':[]}
+        return {'flow_status':'incomplete','flow_routes':[],'flow_power_w':{}}
     supply={'solar':max(0,solar),'battery':max(0,battery),'grid':max(0,grid)}
     demand={'home':max(0,load),'battery':max(0,-battery),'grid':max(0,-grid)}
     produced,consumed=sum(supply.values()),sum(demand.values())
     if abs(produced-consumed)>max(50,0.05*max(produced,consumed)):
-        return {'flow_status':'unbalanced','flow_routes':[]}
-    routes=[]
+        return {'flow_status':'unbalanced','flow_routes':[],'flow_power_w':{}}
+    routes=[];route_power={}
     # Allocate local generation and battery discharge to the home before grid import.
     for source,destination in [('solar','home'),('battery','home'),('grid','home'),
                                ('solar','battery'),('grid','battery'),
                                ('solar','grid'),('battery','grid')]:
         amount=min(supply[source],demand[destination])
-        if amount>0.01:
-            routes.append(source+'-'+destination)
+        if amount>0:
+            route=source+'-'+destination
+            routes.append(route);route_power[route]=amount
             supply[source]-=amount
             demand[destination]-=amount
-    return {'flow_status':'estimated','flow_routes':routes}
+    return {'flow_status':'estimated','flow_routes':routes,'flow_power_w':route_power}

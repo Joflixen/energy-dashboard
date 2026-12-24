@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Energy Dashboard</title>
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="stylesheet" href="/static/style.css?v=41">
 </head>
 <body>
   <header>
@@ -19,45 +19,68 @@
     <strong>Connecting to dashboard API...</strong>
     <ul id="errors"></ul>
   </div>
+  <nav class="panel-tabs" aria-label="Dashboard panels">
+    <button type="button" data-panel="flow-panel" aria-controls="panel-flow" aria-pressed="true">Live Energy</button>
+    <button type="button" data-panel="chart-panel" aria-controls="panel-chart" aria-pressed="false">History</button>
+    <button type="button" data-panel="summary-panel" aria-controls="panel-summary" aria-pressed="false">Summary</button>
+  </nav>
   <main>
-    <section class="flow-panel">
-      <h2 id="site">Live energy flow</h2>
-      <div class="flow">
+    <section id="panel-flow" class="flow-panel">
+      <div class="flow-heading">
+        <h2>Live Energy</h2>
+        <span>Profile <strong>Unavailable</strong></span>
+      </div>
+      <div class="flow-body">
         <svg class="flow-lines" viewBox="0 0 300 300" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <marker id="flow-arrow-solar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0,0 8,4 0,8" fill="#23c0f1"/></marker>
-            <marker id="flow-arrow-grid" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0,0 8,4 0,8" fill="#d7dfe4"/></marker>
-            <marker id="flow-arrow-battery" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto" markerUnits="userSpaceOnUse"><polygon points="0,0 8,4 0,8" fill="#86dc4b"/></marker>
-          </defs>
           <g class="flow-route from-solar" data-route="solar-home" hidden>
-            <path id="path-solar-home" d="M150 92 V128 Q150 140 162 140 H218"/>
-            <g class="flow-pulse"><circle class="flow-halo" r="6"/><circle r="2.5"/><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#path-solar-home"/></animateMotion></g>
+            <path id="path-solar-home" d="M100 80 V118"/>
+            <polygon class="flow-arrow" points="97,112 103,112 100,118"/>
+            <g class="flow-pulse"><circle class="flow-halo" r="6"/><polygon points="-4,-3 4,0 -4,3"/><animateMotion dur="3s" rotate="auto" repeatCount="indefinite"><mpath href="#path-solar-home"/></animateMotion></g>
           </g>
           <g class="flow-route from-grid" data-route="grid-home" hidden>
-            <path id="path-grid-home" d="M82 150 H218"/>
-            <g class="flow-pulse"><circle class="flow-halo" r="6"/><circle r="2.5"/><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#path-grid-home"/></animateMotion></g>
+            <path id="path-grid-home" d="M60 150 H70"/>
+            <polygon class="flow-arrow" points="64,147 64,153 70,150"/>
+            <g class="flow-pulse"><circle class="flow-halo" r="6"/><polygon points="-4,-3 4,0 -4,3"/><animateMotion dur="3s" rotate="auto" repeatCount="indefinite"><mpath href="#path-grid-home"/></animateMotion></g>
           </g>
           <g class="flow-route from-battery" data-route="battery-home" hidden>
-            <path id="path-battery-home" d="M150 208 V172 Q150 160 162 160 H218"/>
-            <g class="flow-pulse"><circle class="flow-halo" r="6"/><circle r="2.5"/><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#path-battery-home"/></animateMotion></g>
+            <path id="path-battery-home" d="M200 150 H125"/>
+            <polygon class="flow-arrow" points="131,147 131,153 125,150"/>
+            <g class="flow-pulse"><circle class="flow-halo" r="6"/><polygon points="-4,-3 4,0 -4,3"/><animateMotion dur="3s" rotate="auto" repeatCount="indefinite"><mpath href="#path-battery-home"/></animateMotion></g>
           </g>
           <g class="flow-route from-solar" data-route="solar-grid" hidden>
-            <path id="path-solar-grid" d="M145 92 V128 Q145 140 133 140 H82"/>
-            <g class="flow-pulse"><circle class="flow-halo" r="6"/><circle r="2.5"/><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#path-solar-grid"/></animateMotion></g>
+            <path id="path-solar-grid" d="M90 80 V90 Q90 100 80 100 H43 Q33 100 33 110 V120"/>
+            <polygon class="flow-arrow" points="30,114 36,114 33,120"/>
+            <g class="flow-pulse"><circle class="flow-halo" r="6"/><polygon points="-4,-3 4,0 -4,3"/><animateMotion dur="3s" rotate="auto" repeatCount="indefinite"><mpath href="#path-solar-grid"/></animateMotion></g>
           </g>
           <g class="flow-route from-solar" data-route="solar-battery" hidden>
-            <path id="path-solar-battery" d="M143 100 V208"/>
-            <g class="flow-pulse"><circle class="flow-halo" r="6"/><circle r="2.5"/><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#path-solar-battery"/></animateMotion></g>
+            <path id="path-solar-battery" d="M110 80 V95 Q110 105 120 105 H200"/>
+            <polygon class="flow-arrow" points="194,102 194,108 200,105"/>
+            <g class="flow-pulse"><circle class="flow-halo" r="6"/><polygon points="-4,-3 4,0 -4,3"/><animateMotion dur="3s" rotate="auto" repeatCount="indefinite"><mpath href="#path-solar-battery"/></animateMotion></g>
           </g>
           <g class="flow-route from-grid" data-route="grid-battery" hidden>
-            <path id="path-grid-battery" d="M82 160 H128 Q140 160 140 172 V208"/>
-            <g class="flow-pulse"><circle class="flow-halo" r="6"/><circle r="2.5"/><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#path-grid-battery"/></animateMotion></g>
+            <path id="path-grid-battery" d="M33 180 V205 Q33 220 48 220 H190 Q200 220 200 210 V180"/>
+            <polygon class="flow-arrow" points="197,186 203,186 200,180"/>
+            <g class="flow-pulse"><circle class="flow-halo" r="6"/><polygon points="-4,-3 4,0 -4,3"/><animateMotion dur="3s" rotate="auto" repeatCount="indefinite"><mpath href="#path-grid-battery"/></animateMotion></g>
           </g>
           <g class="flow-route from-battery" data-route="battery-grid" hidden>
-            <path id="path-battery-grid" d="M155 208 V178 Q155 164 140 164 H82"/>
-            <g class="flow-pulse"><circle class="flow-halo" r="6"/><circle r="2.5"/><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#path-battery-grid"/></animateMotion></g>
+            <path id="path-battery-grid" d="M200 205 H43 Q33 205 33 195 V180"/>
+            <polygon class="flow-arrow" points="30,186 36,186 33,180"/>
+            <g class="flow-pulse"><circle class="flow-halo" r="6"/><polygon points="-4,-3 4,0 -4,3"/><animateMotion dur="3s" rotate="auto" repeatCount="indefinite"><mpath href="#path-battery-grid"/></animateMotion></g>
           </g>
         </svg>
+        <span class="flow-label" data-route="solar-home" hidden></span>
+        <span class="flow-label" data-route="grid-home" hidden></span>
+        <span class="flow-label" data-route="battery-home" hidden></span>
+        <span class="flow-label" data-route="solar-grid" hidden></span>
+        <span class="flow-label" data-route="solar-battery" hidden></span>
+        <span class="flow-label" data-route="grid-battery" hidden></span>
+        <span class="flow-label" data-route="battery-grid" hidden></span>
+        <div class="flow">
+        <div class="phase-monitor" aria-label="Home phase loads">
+          <span id="phase-scale" class="phase-scale"></span>
+          <div id="phase-bars" class="phase-bars"></div>
+          <small id="phase-message" class="phase-message" role="status">Phase loads unavailable</small>
+        </div>
         <article class="flow-node flow-solar">
           <span class="flow-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span>
           <span>Solar</span><strong id="solar">—</strong><small id="solar-state">Unknown</small>
@@ -70,52 +93,98 @@
           <span class="flow-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M6 10v10h12V10M10 20v-6h4v6"/></svg></span>
           <span>Home</span><strong id="load">—</strong><small id="load-state">Unknown</small>
         </article>
-        <article id="battery" class="flow-node flow-battery" hidden>
-          <span class="flow-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="17" height="12" rx="1"/><path d="M21 10h1v4h-1"/></svg></span>
-          <span>Battery</span><strong id="batteryPower">—</strong><small id="battery-state">Unknown</small><small id="soc">SOC unknown</small><small id="runtime"></small>
-        </article>
+        </div>
+        <div id="battery-monitor" class="battery-monitor" hidden>
+          <div class="battery-combined">
+            <strong id="soc">—</strong>
+            <div class="battery-large" role="img" aria-label="Combined battery charge unavailable">
+              <div id="battery-fill" class="battery-fill"></div>
+            </div>
+            <div class="battery-readings">
+              <small id="battery-energy" title="Estimated stored energy">Stored energy unavailable</small>
+              <small id="runtime"></small>
+            </div>
+          </div>
+          <div class="battery-details">
+            <div id="battery-list" class="battery-list"></div>
+            <small id="battery-inventory-message" role="status">Loading batteries…</small>
+          </div>
+        </div>
       </div>
       <p id="flow-message" role="status">Waiting for complete power readings.</p>
     </section>
-    <section class="chart-panel">
-      <h2 id="chart-title">Last 24 hours</h2>
+    <section id="panel-chart" class="chart-panel">
+      <h2>Energy History</h2>
       <div class="chart-controls" role="group" aria-label="Chart time scale">
-        <button id="chart-detail" type="button" aria-pressed="true" title="Logarithmic time scale">Live</button>
-        <button id="chart-linear" type="button" aria-pressed="false">Linear</button>
+        <button id="chart-detail" type="button" aria-pressed="true" title="Last four hours, logarithmic time scale">Live</button>
+        <button id="chart-daily-button" type="button" aria-pressed="false" title="Today, midnight to midnight">Daily</button>
       </div>
-      <p class="legend">🟠 Solar　🔵 Home　🟣 Grid <span id="legend-battery" hidden>　🟢 Battery (%)</span></p>
-      <canvas id="chart" aria-label="Power and battery charge over the last 24 hours" role="img"></canvas>
+      <p class="legend"><span class="legend-solar">Solar</span><span class="legend-home">Home</span><span class="legend-grid">Grid</span><span id="legend-battery" class="legend-battery" hidden>Battery (%)</span></p>
+      <div class="chart-viewport">
+        <div id="chart-track" class="chart-track">
+          <canvas id="chart-live-plot" aria-label="Power and battery charge over the last four hours" role="img"></canvas>
+          <canvas id="chart-daily-plot" aria-label="Power and battery charge today, midnight to midnight" role="img" aria-hidden="true"></canvas>
+        </div>
+      </div>
       <p>Chart refreshes every minute. Recent data uses 30-second averages, older data five-minute averages. Missing intervals remain gaps.</p>
       <p id="chart-warning" role="status" aria-live="polite" hidden></p>
     </section>
-    <section class="summary-panel" aria-labelledby="summary-title">
-      <h2 id="summary-title">Energy summary</h2>
-      <div class="summary-overview">
-        <div>
+    <section id="panel-summary" class="summary-panel" aria-labelledby="summary-title">
+      <div id="summary-content">
+      <div class="summary-heading">
+        <h2 id="summary-title">Energy summary</h2>
+        <a href="/api/energy-summary" target="_blank" rel="noopener">Gateway data (JSON)</a>
+      </div>
+      <div class="summary-groups">
+        <div class="summary-group">
+          <h3>Phase loads</h3>
+          <table aria-label="Live and 24-hour peak phase loads">
+            <thead><tr><th>Phase</th><th>Live</th><th>24h peak</th></tr></thead>
+            <tbody id="phase-summary"><tr><td colspan="3">Phase loads unavailable.</td></tr></tbody>
+          </table>
           <h3>Solar sources</h3>
           <ul id="sources"><li>No live source data available.</li></ul>
         </div>
-        <div>
+        <div class="summary-group">
           <h3>Energy totals</h3>
-          <div class="energy-totals" aria-label="Energy totals">
-            <div><span>Produced · today</span><strong id="energy-produced">—</strong></div>
-            <div><span>Consumed · today</span><strong id="energy-consumed">—</strong></div>
-            <div><span>Imported · meter total</span><strong id="energy-imported">—</strong></div>
-            <div><span>Exported · meter total</span><strong id="energy-exported">—</strong></div>
+          <table aria-label="Energy totals">
+            <thead><tr><th></th><th>Today</th><th>7 days</th><th>Lifetime</th></tr></thead>
+            <tbody>
+              <tr><th>Produced</th><td id="energy-produced">—</td><td id="energy-produced-seven-days">—</td><td id="energy-produced-lifetime">—</td></tr>
+              <tr><th>Consumed</th><td id="energy-consumed">—</td><td id="energy-consumed-seven-days">—</td><td id="energy-consumed-lifetime">—</td></tr>
+            </tbody>
+          </table>
+          <h3>Grid &amp; storage</h3>
+          <div class="summary-pairs">
+            <div><span>Import · meter total</span><strong id="energy-imported">—</strong></div>
+            <div><span>Export · meter total</span><strong id="energy-exported">—</strong></div>
             <div><span>Stored · estimated</span><strong id="energy-stored">—</strong></div>
           </div>
-          <p id="energy-message" role="status" aria-live="polite">Loading energy totals...</p>
+        </div>
+        <div class="summary-group">
+          <h3>Grid electrical</h3>
+          <table aria-label="Grid electrical measurements">
+            <thead><tr><th>Phase</th><th>V</th><th>A</th><th>Hz</th><th>W</th><th>var</th></tr></thead>
+            <tbody id="grid-measurements"><tr><td colspan="6">Grid measurements unavailable.</td></tr></tbody>
+          </table>
+          <p id="grid-net"></p>
+        </div>
+        <div class="summary-group">
+          <h3>Recorded statistics</h3>
+          <p id="statistics-range">Last 24 hours · interval averages</p>
+          <div class="summary-pairs" aria-label="Recorded statistics">
+            <div><span>Peak solar</span><strong id="stat-solar">—</strong></div>
+            <div><span>Peak home</span><strong id="stat-home">—</strong></div>
+            <div><span>Peak import</span><strong id="stat-import">—</strong></div>
+            <div><span>Peak export</span><strong id="stat-export">—</strong></div>
+            <div><span>Lowest battery</span><strong id="stat-battery-low">—</strong></div>
+            <div><span>Highest battery</span><strong id="stat-battery-high">—</strong></div>
+          </div>
+          <h3>Equipment communication</h3>
+          <div id="equipment-summary">Equipment communication unavailable.</div>
         </div>
       </div>
-      <h3>Recorded statistics</h3>
-      <p id="statistics-range">Last 24 hours · Based on recorded interval averages; missing data is excluded.</p>
-      <div class="summary-statistics" aria-label="Recorded statistics">
-        <div><span>Peak solar</span><strong id="stat-solar">—</strong></div>
-        <div><span>Peak home</span><strong id="stat-home">—</strong></div>
-        <div><span>Peak grid import</span><strong id="stat-import">—</strong></div>
-        <div><span>Peak grid export</span><strong id="stat-export">—</strong></div>
-        <div><span>Lowest battery</span><strong id="stat-battery-low">—</strong></div>
-        <div><span>Highest battery</span><strong id="stat-battery-high">—</strong></div>
+      <p id="energy-message" role="status" aria-live="polite">Loading energy totals...</p>
       </div>
     </section>
   </main>
@@ -141,9 +210,11 @@
         <button id="gateway-cancel" type="button" hidden>Cancel edit</button>
         <p id="setup-message" role="status" aria-live="polite"></p>
       </form>
-      <h3>Chart settings</h3>
+      <h3>Display settings</h3>
       <form id="chart-settings-form">
-        <label for="chart-range">Default chart range</label>
+        <label for="phase-increment">Phase scale rounding (kW)</label>
+        <input id="phase-increment" type="number" min="1" max="1000" step="1" value="2" required>
+        <label for="chart-range">Recorded statistics range</label>
         <select id="chart-range">
           <option value="1">1 hour</option>
           <option value="6">6 hours</option>
@@ -152,11 +223,14 @@
           <option value="48">48 hours</option>
           <option value="168">7 days</option>
         </select>
-        <button id="chart-settings-save" type="submit">Save chart settings</button>
+        <label class="check"><input id="chart-auto-cycle" type="checkbox"> Automatically switch between Live and Daily</label>
+        <label for="chart-cycle-seconds">Switch interval (seconds)</label>
+        <input id="chart-cycle-seconds" type="number" min="1" max="3600" step="1" value="10" required>
+        <button id="chart-settings-save" type="submit">Save display settings</button>
         <p id="chart-settings-message" role="status" aria-live="polite"></p>
       </form>
     </section>
   </dialog>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=37"></script>
 </body>
 </html>

@@ -50,6 +50,28 @@ def test_setup_persists_without_exposing_key(settings):
         assert client.get('/api/gateways').json()['gateways'] == []
         assert 'setup' in client.get('/api/live').json()['errors']
 
+def test_battery_endpoint_uses_battery_gateway_and_reports_errors(settings, monkeypatch):
+    async def resource(self,name):
+        assert name=='inventory'
+        return [{'type':'ENCHARGE','devices':[{'serial_num':'private-device','percentFull':25,
+                 'encharge_capacity':5000,'led_status':13,'last_rpt_date':1000}]}]
+    monkeypatch.setattr(Gateway,'get_resource',resource)
+    with TestClient(app) as client:
+        assert client.get('/api/batteries').status_code==503
+        assert client.post('/api/gateways',json=gateway()).status_code==201
+        from app.main import state
+        state['latest']['primary']=dict(gateway_id='primary',battery_soc=25,battery_w=100)
+        response=client.get('/api/batteries')
+        assert response.status_code==200
+        assert response.json()=={'gateway_id':'primary','batteries':[{'soc':25,'state':'discharging','last_reported':1000}],
+                                 'stored_wh_estimate':1250}
+        assert 'private-device' not in response.text
+
+        async def invalid(self,name):
+            return {'devices':[]}
+        monkeypatch.setattr(Gateway,'get_resource',invalid)
+        assert client.get('/api/batteries').status_code==502
+
 
 def test_validation_and_single_site_meter(settings):
     with TestClient(app) as client:
@@ -91,8 +113,59 @@ def test_changes_are_polled_without_restart(tmp_path, monkeypatch):
         assert live['load_w'] == 50
         assert live['flow_status'] == 'estimated'
         assert live['flow_routes'] == ['solar-home', 'solar-grid']
+        assert live['flow_power_w'] == {'solar-home': 50, 'solar-grid': 50}
         assert client.delete('/api/gateways/primary').status_code == 204
         assert client.get('/api/live').json()['load_w'] is None
+
+
+def test_phase_samples_are_recorded_and_scale_uses_only_recent_site_phases(tmp_path, monkeypatch):
+    monkeypatch.delenv('CONFIG_PATH', raising=False)
+    monkeypatch.setenv('DB_PATH', str(tmp_path / 'samples.db'))
+    called = threading.Event()
+
+    async def read(self):
+        called.set()
+        return dict(gateway_id=self.config['id'],timestamp=datetime.now(timezone.utc).isoformat(),
+                    solar_w=0,load_w=3000,grid_w=3000,battery_w=None,battery_soc=None,
+                    battery_capacity_kwh=None,phase_load_w={'A':1000,'B':2000,'C':0})
+
+    monkeypatch.setattr(Gateway,'read',read)
+    with TestClient(app) as client:
+        assert client.post('/api/gateways',json=gateway()).status_code==201
+        assert called.wait(2)
+        from app.main import state
+        now=datetime.now(timezone.utc)
+        for _ in range(100):
+            if state['db'].execute('SELECT COUNT(*) FROM phase_samples').fetchone()[0]:
+                break
+            threading.Event().wait(.01)
+        assert state['db'].execute('SELECT phase_a_w,phase_b_w,phase_c_w FROM phase_samples').fetchone()==(1000,2000,0)
+        rows=[
+            ('primary',(now-timedelta(hours=25)).isoformat(),90000,0,0),
+            ('secondary',now.isoformat(),90000,0,0),
+            ('primary',(now+timedelta(hours=1)).isoformat(),90000,0,0),
+        ]
+        state['db'].executemany('INSERT INTO phase_samples VALUES (?,?,?,?,?)',rows)
+        state['db'].commit()
+        live=client.get('/api/live').json()
+        assert live['phase_load_w']=={'A':1000,'B':2000,'C':0}
+        assert live['phase_peak_w']=={'A':1000,'B':2000,'C':0}
+        assert live['phase_scale_w']==2000
+        state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
+                            ('primary',(now-timedelta(hours=23)).isoformat(),4000,100,0))
+        state['db'].commit()
+        assert client.get('/api/live').json()['phase_scale_w']==4000
+        state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
+                            ('primary',now.isoformat(),0,4001,0))
+        state['db'].commit()
+        assert client.get('/api/live').json()['phase_scale_w']==6000
+        assert client.get('/api/live').json()['phase_peak_w']=={'A':4000,'B':4001,'C':0}
+        assert client.put('/api/settings',json={'chart_range_hours':24,'phase_increment_kw':5}).status_code==200
+        assert client.get('/api/live').json()['phase_scale_w']==5000
+        state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
+                            ('primary',now.isoformat(),0,5001,0))
+        state['db'].commit()
+        assert client.get('/api/live').json()['phase_scale_w']==10000
 
 
 @pytest.mark.parametrize('content,message', [
@@ -213,12 +286,46 @@ def test_24_hour_history_is_not_limited_to_5000_samples(settings):
 
 def test_chart_range_persists_and_rejects_invalid_values(settings):
     with TestClient(app) as client:
-        assert client.get('/api/settings').json()=={'chart_range_hours':24}
-        assert client.put('/api/settings',json={'chart_range_hours':168}).json()=={'chart_range_hours':168}
+        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'phase_increment_kw':2}
+        saved={'chart_range_hours':168,'chart_auto_cycle':True,'chart_cycle_seconds':7,'phase_increment_kw':5}
+        assert client.put('/api/settings',json=saved).json()==saved
         assert client.put('/api/settings',json={'chart_range_hours':25}).status_code==400
         assert client.put('/api/settings',json={'chart_range_hours':True}).status_code==400
+        assert client.put('/api/settings',json={'chart_range_hours':24,'chart_auto_cycle':1}).status_code==400
+        for seconds in (0,3601,True,2.5):
+            assert client.put('/api/settings',json={'chart_range_hours':24,'chart_cycle_seconds':seconds}).status_code==400
+        for increment in (0,1001,True,2.5,'5'):
+            assert client.put('/api/settings',json={'chart_range_hours':24,'phase_increment_kw':increment}).status_code==400
+        assert client.put('/api/settings',json={'chart_range_hours':6}).json()=={**saved,'chart_range_hours':6}
     with TestClient(app) as client:
-        assert client.get('/api/settings').json()=={'chart_range_hours':168}
+        assert client.get('/api/settings').json()=={**saved,'chart_range_hours':6}
+
+
+def test_invalid_saved_chart_cycle_settings_are_reported(settings):
+    from app.main import state
+    with TestClient(app):
+        state['db'].executemany('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)',
+                                [('chart_auto_cycle','invalid'),('chart_cycle_seconds','0')])
+        state['db'].commit()
+    with TestClient(app) as client:
+        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'phase_increment_kw':2}
+        assert 'settings' in client.get('/api/live').json()['errors']
+
+def test_invalid_saved_phase_increment_is_reported(settings):
+    from app.main import state
+    with TestClient(app):
+        state['db'].execute('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)',('phase_increment_kw','0'))
+        state['db'].commit()
+    with TestClient(app) as client:
+        assert client.get('/api/settings').json()['phase_increment_kw']==2
+        assert 'settings' in client.get('/api/live').json()['errors']
+
+
+def test_existing_five_second_chart_interval_is_preserved(settings):
+    with TestClient(app) as client:
+        assert client.put('/api/settings',json={'chart_range_hours':24,'chart_cycle_seconds':5}).status_code==200
+    with TestClient(app) as client:
+        assert client.get('/api/settings').json()['chart_cycle_seconds']==5
 
 
 def test_history_uses_finer_recent_intervals(settings):
@@ -264,13 +371,21 @@ def test_energy_summary_uses_documented_meters(settings, monkeypatch):
                     solar_w=500,load_w=600,grid_w=100,battery_w=-50,battery_soc=50,battery_capacity_kwh=None)
     async def resource(self,name):
         if name=='energy':
-            return {'production':{'pcu':{'wattHoursToday':2000}},
-                    'consumption':{'eim':{'wattHoursToday':3000}}}
+            return {'production':{'pcu':{'wattHoursToday':2000,'wattHoursSevenDays':12000,'wattHoursLifetime':50000}},
+                    'consumption':{'eim':{'wattHoursToday':3000,'wattHoursSevenDays':18000,'wattHoursLifetime':60000}}}
         if name=='consumption':
             return [{'reportType':'total-consumption','cumulative':{'whDlvdCum':9999}},
-                    {'reportType':'net-consumption','cumulative':{'whDlvdCum':4000,'whRcvdCum':5000}}]
+                    {'reportType':'net-consumption','cumulative':{'whDlvdCum':4000,'whRcvdCum':5000,
+                                                                 'apprntPwr':1200,'reactPwr':-100,'pwrFactor':0.9}}]
         if name=='devices':
             return {'devices':[{'device_type':13,'dev_info':{'capacity':8000}}]}
+        if name=='grid':
+            return [{'channels':[{'phase':'L1','voltage':240,'current':2,'freq':50,
+                                  'activePower':-400,'reactivePower':30},
+                                 {'phase':'unknown','voltage':1}]}]
+        if name=='inventory':
+            return [{'type':'ENCHARGE','devices':[{'communicating':True,'serial_num':'private'},
+                                                   {'communicating':False},{'communicating':None}]}]
         raise RuntimeError('Unexpected resource')
     monkeypatch.setattr(Gateway,'read',read)
     monkeypatch.setattr(Gateway,'get_resource',resource)
@@ -281,8 +396,19 @@ def test_energy_summary_uses_documented_meters(settings, monkeypatch):
         response=client.get('/api/energy-summary')
         assert response.status_code==200
         result=response.json()
+        details=result.pop('gateway_measurements')
+        assert details[0]['gateway_id']=='primary'
+        assert details[0]['resources']['inventory']==[{'type':'ENCHARGE','devices':[
+            {'communicating':True},{'communicating':False},{'communicating':None}]}]
+        assert 'private' not in str(details)
+        assert 'live' in details[0]['unavailable']
         assert result=={'produced_wh':2000,'consumed_wh':3000,'imported_wh':4000,'exported_wh':5000,
-                        'stored_wh_estimate':4000,'errors':[]}
+                        'stored_wh_estimate':4000,'produced_seven_days_wh':12000,'produced_lifetime_wh':50000,
+                        'consumed_seven_days_wh':18000,'consumed_lifetime_wh':60000,
+                        'grid_phases':[{'phase':'L1','voltage_v':240,'current_a':2,'frequency_hz':50,
+                                        'active_w':-400,'reactive_var':30}],
+                        'net_electrical':{'apparent_va':1200,'reactive_var':-100,'power_factor':.9},
+                        'equipment':[{'type':'ENCHARGE','count':3,'communicating':1,'unknown':1}],'errors':[]}
 
 
 def test_energy_summary_reports_unavailable_resources(settings, monkeypatch):
@@ -294,3 +420,16 @@ def test_energy_summary_reports_unavailable_resources(settings, monkeypatch):
         result=client.get('/api/energy-summary').json()
         assert result['produced_wh'] is None and result['imported_wh'] is None
         assert any('HTTP 403' in error for error in result['errors'])
+
+
+def test_energy_summary_does_not_display_invalid_power_factor(settings, monkeypatch):
+    async def resource(self,name):
+        if name=='consumption':
+            return [{'reportType':'net-consumption','cumulative':{'pwrFactor':1.75}}]
+        return {}
+    monkeypatch.setattr(Gateway,'get_resource',resource)
+    with TestClient(app) as client:
+        assert client.post('/api/gateways',json=gateway()).status_code==201
+        result=client.get('/api/energy-summary').json()
+        assert result['net_electrical']['power_factor'] is None
+        assert result['gateway_measurements'][0]['resources']['consumption'][0]['cumulative']['pwrFactor']==1.75

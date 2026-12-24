@@ -14,11 +14,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.core import Gateway, RESOURCES, aggregate, battery_record, nested, num
+from app.core import Gateway, RESOURCES, aggregate, battery_record, nested, normalise_batteries, num
 
 log = logging.getLogger(__name__)
 state = {'latest': {}, 'errors': {}, 'config': {}, 'gateways': [], 'db': None}
 CHART_RANGES = (1, 6, 12, 24, 48, 168)
+CHART_CYCLE_MAX_SECONDS = 3600
+PHASE_INCREMENT_MAX_KW = 1000
+SETTINGS_KEYS = ('chart_range_hours', 'chart_auto_cycle', 'chart_cycle_seconds', 'phase_increment_kw')
 
 
 def validate_config(config):
@@ -81,9 +84,15 @@ async def poll(config, db):
                             db.execute('INSERT INTO samples VALUES (?,?,?,?,?,?,?)',
                                        (record['gateway_id'], record['timestamp'], record['solar_w'], record['load_w'],
                                         record['grid_w'], record['battery_w'], record['battery_soc']))
+                            phases = record.get('phase_load_w')
+                            if gateway.config['site_meter'] and phases is not None:
+                                db.execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
+                                           (record['gateway_id'], record['timestamp'],
+                                            phases.get('A'), phases.get('B'), phases.get('C')))
                             db.commit()
                             state['errors'].pop('database', None)
                         except sqlite3.Error:
+                            db.rollback()
                             state['errors']['database'] = 'Unable to save samples to the database'
                             log.exception('Unable to save samples')
                 except (RuntimeError, ValueError, TypeError, KeyError) as error:
@@ -105,7 +114,8 @@ async def poll(config, db):
 
 @asynccontextmanager
 async def lifespan(app):
-    state.update(latest={}, errors={}, config={}, gateways=[], db=None, revision=0, wake=asyncio.Event(), chart_range_hours=24)
+    state.update(latest={}, errors={}, config={}, gateways=[], db=None, revision=0, wake=asyncio.Event(),
+                 chart_range_hours=24, chart_auto_cycle=False, chart_cycle_seconds=10, phase_increment_kw=2)
     config = {}
     config_path = os.getenv('CONFIG_PATH')
     if config_path:
@@ -132,9 +142,11 @@ async def lifespan(app):
         if db_path != ':memory:' and os.name != 'nt':
             os.chmod(db_path, 0o600)
         db.execute('CREATE TABLE IF NOT EXISTS samples(gateway_id TEXT,timestamp TEXT,solar_w REAL,load_w REAL,grid_w REAL,battery_w REAL,battery_soc REAL)')
+        db.execute('CREATE TABLE IF NOT EXISTS phase_samples(gateway_id TEXT,timestamp TEXT,phase_a_w REAL,phase_b_w REAL,phase_c_w REAL)')
         db.execute('CREATE TABLE IF NOT EXISTS gateways(id TEXT PRIMARY KEY, type TEXT NOT NULL, host TEXT NOT NULL, token TEXT NOT NULL, verify_tls INTEGER NOT NULL, site_meter INTEGER NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         db.execute('CREATE INDEX IF NOT EXISTS samples_timestamp ON samples(timestamp)')
+        db.execute('CREATE INDEX IF NOT EXISTS phase_samples_gateway_timestamp ON phase_samples(gateway_id,timestamp)')
         saved = db.execute("SELECT value FROM settings WHERE key='chart_range_hours'").fetchone()
         if saved:
             try:
@@ -143,6 +155,21 @@ async def lifespan(app):
                 state['chart_range_hours'] = hours
             except (TypeError, ValueError):
                 state['errors']['settings'] = 'Invalid saved chart range; using 24 hours'
+        saved_cycle = db.execute("SELECT key,value FROM settings WHERE key IN ('chart_auto_cycle','chart_cycle_seconds')").fetchall()
+        for key, value in saved_cycle:
+            if key == 'chart_auto_cycle' and value in ('true', 'false'):
+                state[key] = value == 'true'
+            elif key == 'chart_cycle_seconds' and value.isdigit() and 1 <= int(value) <= CHART_CYCLE_MAX_SECONDS:
+                state[key] = int(value)
+            else:
+                state['errors']['settings'] = 'Invalid saved chart settings; using defaults for invalid values'
+        saved_phase = db.execute("SELECT value FROM settings WHERE key='phase_increment_kw'").fetchone()
+        if saved_phase:
+            value = saved_phase[0]
+            if value.isdigit() and 1 <= int(value) <= PHASE_INCREMENT_MAX_KW:
+                state['phase_increment_kw'] = int(value)
+            else:
+                state['errors']['settings'] = 'Invalid saved phase rounding; using 2 kW'
         db.commit()
         state['db'] = db
         refresh_gateways()
@@ -193,8 +220,32 @@ def health():
 @app.get('/api/live')
 def live():
     config = state['config']
-    return dict(aggregate(list(state['latest'].values()), state['gateways'], config.get('battery')),
-                site=config.get('site', 'Home'), errors=state['errors'])
+    result = aggregate(list(state['latest'].values()), state['gateways'], config.get('battery'))
+    phases = result['phase_load_w']
+    result['phase_scale_w'] = None
+    result['phase_peak_w'] = None
+    site = next((g['id'] for g in state['gateways'] if g['site_meter']), None)
+    if phases is not None and site and state['db'] is not None:
+        now = datetime.now(timezone.utc)
+        try:
+            row = state['db'].execute('''SELECT MAX(phase_a_w), MAX(phase_b_w), MAX(phase_c_w)
+                FROM phase_samples WHERE gateway_id=? AND timestamp>=? AND timestamp<=?''',
+                (site, (now-timedelta(hours=24)).isoformat(), now.isoformat())).fetchone()
+            peaks = {}
+            for phase, historical in zip('ABC', row):
+                if phase in phases:
+                    candidates = [v for v in (historical, phases[phase]) if v is not None]
+                    peaks[phase] = max(candidates) if candidates else None
+            result['phase_peak_w'] = peaks
+            values = [value for value in peaks.values() if value is not None]
+            if values:
+                increment = state['phase_increment_kw'] * 1000
+                result['phase_scale_w'] = max(1, math.ceil(max(values)/increment))*increment
+            state['errors'].pop('phase_history', None)
+        except sqlite3.Error:
+            state['errors']['phase_history'] = 'Phase load history unavailable'
+            log.exception('Unable to read phase load history')
+    return dict(result, site=config.get('site', 'Home'), errors=state['errors'])
 
 
 @app.get('/api/history')
@@ -240,7 +291,7 @@ def history(limit: int = 5000, hours: int = None):
 async def settings():
     if state['db'] is None:
         raise HTTPException(status_code=503, detail='Application database unavailable')
-    return {'chart_range_hours': state['chart_range_hours']}
+    return {key: state[key] for key in SETTINGS_KEYS}
 
 
 @app.put('/api/settings')
@@ -256,15 +307,29 @@ async def save_settings(request: Request):
     hours = data.get('chart_range_hours') if isinstance(data, dict) else None
     if type(hours) is not int or hours not in CHART_RANGES:
         raise HTTPException(status_code=400, detail='Choose a supported chart range')
+    enabled = data.get('chart_auto_cycle', state['chart_auto_cycle'])
+    seconds = data.get('chart_cycle_seconds', state['chart_cycle_seconds'])
+    increment = data.get('phase_increment_kw', state['phase_increment_kw'])
+    if type(enabled) is not bool:
+        raise HTTPException(status_code=400, detail='Chart auto-cycle must be true or false')
+    if type(seconds) is not int or not 1 <= seconds <= CHART_CYCLE_MAX_SECONDS:
+        raise HTTPException(status_code=400, detail='Chart cycle interval must be between 1 and 3600 seconds')
+    if type(increment) is not int or not 1 <= increment <= PHASE_INCREMENT_MAX_KW:
+        raise HTTPException(status_code=400, detail='Phase rounding must be a whole number between 1 and 1000 kW')
     try:
         with state['db']:
-            state['db'].execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('chart_range_hours',?)", (str(hours),))
+            state['db'].executemany('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)', [
+                ('chart_range_hours', str(hours)), ('chart_auto_cycle', str(enabled).lower()),
+                ('chart_cycle_seconds', str(seconds)), ('phase_increment_kw', str(increment))])
     except sqlite3.Error:
         log.error('Unable to save chart settings')
         raise HTTPException(status_code=503, detail='Unable to save chart settings')
     state['chart_range_hours'] = hours
+    state['chart_auto_cycle'] = enabled
+    state['chart_cycle_seconds'] = seconds
+    state['phase_increment_kw'] = increment
     state['errors'].pop('settings', None)
-    return {'chart_range_hours': hours}
+    return {key: state[key] for key in SETTINGS_KEYS}
 
 
 def public_gateway(gateway):
@@ -293,10 +358,65 @@ async def gateway_data(gateway_id: str, resource: str):
     finally:
         await gateway.close()
 
+@app.get('/api/batteries')
+async def batteries():
+    revision = state['revision']
+    record = battery_record(state['latest'].values())
+    config = next((g for g in state['gateways'] if record and g['id'] == record['gateway_id']), None)
+    if config is None:
+        raise HTTPException(status_code=503, detail='Battery gateway unavailable')
+    gateway = Gateway(config)
+    try:
+        result = normalise_batteries(await gateway.get_resource('inventory'))
+        if revision != state['revision']:
+            raise HTTPException(status_code=409, detail='Gateway settings changed; retry')
+        return dict(result, gateway_id=config['id'])
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error))
+    except ValueError:
+        log.warning('Invalid battery inventory from gateway %s', config['id'])
+        raise HTTPException(status_code=502, detail='Invalid battery inventory')
+    finally:
+        await gateway.close()
+
 
 def nonnegative(value):
     value = num(value)
     return value if value is not None and value >= 0 else None
+
+
+MEASUREMENT_CONTAINERS = {
+    'production', 'consumption', 'pcu', 'rgm', 'eim', 'connection', 'meters', 'pv', 'storage',
+    'grid', 'load', 'generator', 'IQPM status', 'cumulative', 'lines', 'channels', 'devices',
+}
+MEASUREMENT_FIELDS = {
+    'type', 'device_type', 'status', 'fsm_state', 'commission_state', 'com_interface_str', 'communicating',
+    'admin_state_str', 'device_status', 'state', 'measurementType', 'phaseMode', 'phaseCount',
+    'meteringStatus', 'statusFlags', 'reportType', 'phase', 'software', 'part_number',
+    'mqtt_state', 'prov_state', 'auth_state', 'sc_stream', 'sc_debug',
+    'wattHoursToday', 'wattHoursSevenDays', 'wattHoursLifetime', 'wattsNow', 'lastReportWatts', 'maxReportWatts',
+    'last_update', 'soc', 'main_relay_state', 'gen_relay_state', 'backup_bat_mode', 'backup_soc',
+    'is_split_phase', 'phase_count', 'enc_agg_soc', 'enc_agg_energy', 'acb_agg_soc', 'acb_agg_energy',
+    'agg_p_mw', 'agg_s_mva', 'agg_p_ph_a_mw', 'agg_p_ph_b_mw', 'agg_p_ph_c_mw',
+    'agg_s_ph_a_mva', 'agg_s_ph_b_mva', 'agg_s_ph_c_mva', 'issupported', 'total_PCU_count', 'running_PCU_count',
+    'currW', 'actPower', 'apprntPwr', 'reactPwr', 'whDlvdCum', 'whRcvdCum', 'varhLagCum', 'varhLeadCum',
+    'vahCum', 'rmsVoltage', 'rmsCurrent', 'pwrFactor', 'freqHz', 'activePower', 'reactivePower',
+    'apparentPower', 'voltage', 'current', 'freq', 'actEnergyDlvd', 'actEnergyRcvd', 'apparentEnergy',
+    'reactEnergyLagg', 'reactEnergyLead', 'instantaneousDemand', 'percentFull', 'temperature', 'maxCellTemp',
+    'reported_enc_grid_state', 'comm_level_sub_ghz', 'comm_level_2_4_ghz', 'led_status', 'dc_switch_off',
+    'encharge_capacity', 'sleep_enabled',
+}
+
+
+def public_measurements(value):
+    if isinstance(value, list):
+        return [public_measurements(item) for item in value]
+    if isinstance(value, dict):
+        return {key: public_measurements(item) for key, item in value.items()
+                if key in MEASUREMENT_CONTAINERS or key in MEASUREMENT_FIELDS}
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    return value if isinstance(value, (int, float)) and math.isfinite(value) else None
 
 
 @app.get('/api/energy-summary')
@@ -310,20 +430,26 @@ async def energy_summary():
 
     async def collect(config):
         gateway = Gateway(config)
-        names = ['energy'] + (['consumption', 'devices'] if config['site_meter'] else [])
+        names = ['energy', 'live', 'meters', 'readings', 'inverters', 'system', 'production']
+        if config['site_meter']:
+            names += ['consumption', 'devices', 'grid', 'inventory']
         try:
             results = await asyncio.gather(*(gateway.get_resource(name) for name in names), return_exceptions=True)
-            data = {}
+            data, unavailable = {}, {}
             for name, result in zip(names, results):
                 if isinstance(result, Exception):
-                    errors.append(config['id'] + ': ' + (str(result) if isinstance(result, RuntimeError) else name + ' unavailable'))
+                    message = str(result) if isinstance(result, RuntimeError) else name + ' unavailable'
+                    unavailable[name] = message
+                    if name in ('energy', 'consumption', 'devices', 'grid', 'inventory'):
+                        errors.append(config['id'] + ': ' + message)
                 else:
                     data[name] = result
-            return config['id'], data
+            return config['id'], (data, unavailable)
         finally:
             await gateway.close()
 
-    records = dict(await asyncio.gather(*(collect(config) for config in configs)))
+    collected = dict(await asyncio.gather(*(collect(config) for config in configs)))
+    records = {key: data for key, (data, _) in collected.items()}
     if revision != state['revision']:
         raise HTTPException(status_code=409, detail='Gateway settings changed; retry')
     produced = []
@@ -337,18 +463,47 @@ async def energy_summary():
         else:
             errors.append(config['id'] + ': produced energy unavailable')
     result = {'produced_wh': sum(produced) if configs and len(produced) == len(configs) else None,
-              'consumed_wh': None, 'imported_wh': None, 'exported_wh': None, 'stored_wh_estimate': None}
+              'consumed_wh': None, 'imported_wh': None, 'exported_wh': None, 'stored_wh_estimate': None,
+              'produced_seven_days_wh': None, 'produced_lifetime_wh': None,
+              'consumed_seven_days_wh': None, 'consumed_lifetime_wh': None,
+              'grid_phases': None, 'equipment': None, 'net_electrical': None}
+    result['gateway_measurements'] = [
+        {'gateway_id': config['id'],
+         'resources': {name: public_measurements(value) for name, value in collected[config['id']][0].items()},
+         'unavailable': collected[config['id']][1]}
+        for config in configs]
+    for period, field in [('seven_days', 'wattHoursSevenDays'), ('lifetime', 'wattHoursLifetime')]:
+        values = []
+        for config in configs:
+            data = records[config['id']].get('energy')
+            value = nonnegative(nested(data, 'production', 'pcu', field))
+            if value is None:
+                value = nonnegative(nested(data, 'production', 'eim', field))
+            if value is not None:
+                values.append(value)
+        if configs and len(values) == len(configs):
+            result['produced_' + period + '_wh'] = sum(values)
     if site:
         data = records[site['id']]
         result['consumed_wh'] = nonnegative(nested(data.get('energy'), 'consumption', 'eim', 'wattHoursToday'))
         if result['consumed_wh'] is None:
             errors.append(site['id'] + ': consumed energy unavailable')
+        for period, field in [('seven_days', 'wattHoursSevenDays'), ('lifetime', 'wattHoursLifetime')]:
+            result['consumed_' + period + '_wh'] = nonnegative(nested(data.get('energy'), 'consumption', 'eim', field))
         reports = data.get('consumption')
         if isinstance(reports, dict):
             reports = [reports]
         net = next((r for r in reports if isinstance(r, dict) and r.get('reportType') == 'net-consumption'), None) if isinstance(reports, list) else None
         result['imported_wh'] = nonnegative(nested(net, 'cumulative', 'whDlvdCum'))
         result['exported_wh'] = nonnegative(nested(net, 'cumulative', 'whRcvdCum'))
+        cumulative = nested(net, 'cumulative')
+        if isinstance(cumulative, dict):
+            result['net_electrical'] = {key: num(cumulative.get(source)) for key, source in
+                                        [('apparent_va','apprntPwr'), ('reactive_var','reactPwr'),
+                                         ('power_factor','pwrFactor')]}
+            power_factor = result['net_electrical']['power_factor']
+            if power_factor is not None and not -1 <= power_factor <= 1:
+                result['net_electrical']['power_factor'] = None
         if result['imported_wh'] is None or result['exported_wh'] is None:
             errors.append(site['id'] + ': grid energy counters unavailable')
         devices = data.get('devices')
@@ -361,6 +516,26 @@ async def energy_summary():
                 result['stored_wh_estimate'] = sum(capacities) * soc / 100
             else:
                 errors.append(site['id'] + ': stored energy estimate unavailable')
+        grid = data.get('grid')
+        if isinstance(grid, list):
+            channels = [channel for report in grid if isinstance(report, dict) and isinstance(report.get('channels'), list)
+                        for channel in report['channels'] if isinstance(channel, dict)]
+            result['grid_phases'] = [
+                {'phase': channel['phase'],
+                 'voltage_v': nonnegative(channel.get('voltage')), 'current_a': nonnegative(channel.get('current')),
+                 'frequency_hz': nonnegative(channel.get('freq')), 'active_w': num(channel.get('activePower')),
+                 'reactive_var': num(channel.get('reactivePower'))}
+                for channel in channels if channel.get('phase') in ('L1', 'L2', 'L3')]
+        inventory = data.get('inventory')
+        if isinstance(inventory, list):
+            result['equipment'] = []
+            for group in inventory:
+                if not isinstance(group, dict) or group.get('type') not in ('ENCHARGE', 'ENPOWER') or not isinstance(group.get('devices'), list):
+                    continue
+                devices = [device for device in group['devices'] if isinstance(device, dict)]
+                result['equipment'].append({'type': group['type'], 'count': len(devices),
+                                            'communicating': sum(device.get('communicating') is True for device in devices),
+                                            'unknown': sum(type(device.get('communicating')) is not bool for device in devices)})
     elif configs:
         errors.append('Select a site meter to show consumption and grid totals')
     else:
