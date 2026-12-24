@@ -118,7 +118,7 @@ def test_changes_are_polled_without_restart(tmp_path, monkeypatch):
         assert client.get('/api/live').json()['load_w'] is None
 
 
-def test_phase_samples_are_recorded_and_scale_uses_only_recent_site_phases(tmp_path, monkeypatch):
+def test_phase_samples_are_recorded_and_scale_uses_five_minute_site_averages(tmp_path, monkeypatch):
     monkeypatch.delenv('CONFIG_PATH', raising=False)
     monkeypatch.setenv('DB_PATH', str(tmp_path / 'samples.db'))
     called = threading.Event()
@@ -154,18 +154,22 @@ def test_phase_samples_are_recorded_and_scale_uses_only_recent_site_phases(tmp_p
         state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
                             ('primary',(now-timedelta(hours=23)).isoformat(),4000,100,0))
         state['db'].commit()
-        assert client.get('/api/live').json()['phase_scale_w']==4000
+        assert client.get('/api/live').json()['phase_scale_w']==2000
         state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
                             ('primary',now.isoformat(),0,4001,0))
         state['db'].commit()
-        assert client.get('/api/live').json()['phase_scale_w']==6000
+        assert client.get('/api/live').json()['phase_scale_w']==4000
         assert client.get('/api/live').json()['phase_peak_w']=={'A':4000,'B':4001,'C':0}
         assert client.put('/api/settings',json={'chart_range_hours':24,'phase_increment_kw':5}).status_code==200
         assert client.get('/api/live').json()['phase_scale_w']==5000
         state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
-                            ('primary',now.isoformat(),0,5001,0))
+                            ('primary',now.isoformat(),0,9002,0))
         state['db'].commit()
         assert client.get('/api/live').json()['phase_scale_w']==10000
+        state['db'].execute('DELETE FROM phase_samples WHERE gateway_id=? AND timestamp>=?',
+                            ('primary',(now-timedelta(minutes=5)).isoformat()))
+        state['db'].commit()
+        assert client.get('/api/live').json()['phase_scale_w']==5000
 
 
 @pytest.mark.parametrize('content,message', [
