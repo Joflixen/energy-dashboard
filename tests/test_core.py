@@ -41,6 +41,14 @@ def test_battery_runtime():
     a['battery_w']=-2000
     assert aggregate([a],[{'id':'a','site_meter':True}],{'reserve_percent':10})['battery_runtime_hours'] is None
 
+def test_gateway_reserve_overrides_configured_reserve():
+    a=normalise({'meters':{'soc':60,'backup_soc':20,'storage':{'agg_p_mw':2000000}}},'a')
+    a['battery_capacity_kwh']=10
+    v=aggregate([a],[{'id':'a'}],{'reserve_percent':10})
+    assert v['battery_reserve_percent']==20 and v['battery_runtime_hours']==2
+    a['battery_reserve_percent']=None
+    assert aggregate([a],[{'id':'a'}],{'reserve_percent':30})['battery_reserve_percent']==30
+
 def test_battery_inventory_uses_individual_charge_and_led_states():
     devices=[{'serial_num':str(i),'percentFull':soc,'encharge_capacity':5000,'led_status':led,
               'communicating':True,'last_rpt_date':1000}

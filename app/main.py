@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core import Gateway, RESOURCES, aggregate, battery_record, nested, normalise_batteries, num
@@ -20,8 +20,9 @@ log = logging.getLogger(__name__)
 state = {'latest': {}, 'errors': {}, 'config': {}, 'gateways': [], 'db': None}
 CHART_RANGES = (1, 6, 12, 24, 48, 168)
 CHART_CYCLE_MAX_SECONDS = 3600
-PHASE_INCREMENT_MAX_KW = 1000
-SETTINGS_KEYS = ('chart_range_hours', 'chart_auto_cycle', 'chart_cycle_seconds', 'phase_increment_kw')
+PHASE_INCREMENTS_KW = (0.2, 0.5, 1)
+LEGACY_PHASE_INCREMENT_MAX_KW = 1000
+SETTINGS_KEYS = ('chart_range_hours', 'chart_auto_cycle', 'chart_cycle_seconds', 'chart_smoothing', 'phase_increment_kw')
 
 
 def validate_config(config):
@@ -115,7 +116,8 @@ async def poll(config, db):
 @asynccontextmanager
 async def lifespan(app):
     state.update(latest={}, errors={}, config={}, gateways=[], db=None, revision=0, wake=asyncio.Event(),
-                 chart_range_hours=24, chart_auto_cycle=False, chart_cycle_seconds=10, phase_increment_kw=2)
+                 chart_range_hours=24, chart_auto_cycle=False, chart_cycle_seconds=10, chart_smoothing=False,
+                 phase_increment_kw=1)
     config = {}
     config_path = os.getenv('CONFIG_PATH')
     if config_path:
@@ -155,9 +157,9 @@ async def lifespan(app):
                 state['chart_range_hours'] = hours
             except (TypeError, ValueError):
                 state['errors']['settings'] = 'Invalid saved chart range; using 24 hours'
-        saved_cycle = db.execute("SELECT key,value FROM settings WHERE key IN ('chart_auto_cycle','chart_cycle_seconds')").fetchall()
+        saved_cycle = db.execute("SELECT key,value FROM settings WHERE key IN ('chart_auto_cycle','chart_cycle_seconds','chart_smoothing')").fetchall()
         for key, value in saved_cycle:
-            if key == 'chart_auto_cycle' and value in ('true', 'false'):
+            if key in ('chart_auto_cycle', 'chart_smoothing') and value in ('true', 'false'):
                 state[key] = value == 'true'
             elif key == 'chart_cycle_seconds' and value.isdigit() and 1 <= int(value) <= CHART_CYCLE_MAX_SECONDS:
                 state[key] = int(value)
@@ -166,10 +168,12 @@ async def lifespan(app):
         saved_phase = db.execute("SELECT value FROM settings WHERE key='phase_increment_kw'").fetchone()
         if saved_phase:
             value = saved_phase[0]
-            if value.isdigit() and 1 <= int(value) <= PHASE_INCREMENT_MAX_KW:
-                state['phase_increment_kw'] = int(value)
-            else:
-                state['errors']['settings'] = 'Invalid saved phase rounding; using 2 kW'
+            saved_increment = next((kw for kw in PHASE_INCREMENTS_KW if value == str(kw)), None)
+            if saved_increment is not None:
+                state['phase_increment_kw'] = saved_increment
+            # Whole-kW values saved by earlier versions fall back to the largest supported step.
+            elif not (value.isdigit() and 1 <= int(value) <= LEGACY_PHASE_INCREMENT_MAX_KW):
+                state['errors']['settings'] = 'Invalid saved phase rounding; using 1 kW'
         db.commit()
         state['db'] = db
         refresh_gateways()
@@ -244,7 +248,7 @@ def live():
                       for phase, average in zip('ABC', averages) if phase in phases]
             values = [value for value in values if value is not None]
             if values:
-                increment = state['phase_increment_kw'] * 1000
+                increment = round(state['phase_increment_kw'] * 1000)
                 result['phase_scale_w'] = max(1, math.ceil(max(values)/increment))*increment
             state['errors'].pop('phase_history', None)
         except sqlite3.Error:
@@ -309,9 +313,14 @@ async def save_settings(request: Request):
         data = await request.json()
     except ValueError:
         raise HTTPException(status_code=400, detail='Invalid JSON')
-    hours = data.get('chart_range_hours') if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail='Expected a JSON object')
+    hours = data.get('chart_range_hours', state['chart_range_hours'])
     if type(hours) is not int or hours not in CHART_RANGES:
         raise HTTPException(status_code=400, detail='Choose a supported chart range')
+    smoothing = data.get('chart_smoothing', state['chart_smoothing'])
+    if type(smoothing) is not bool:
+        raise HTTPException(status_code=400, detail='Chart smoothing must be true or false')
     enabled = data.get('chart_auto_cycle', state['chart_auto_cycle'])
     seconds = data.get('chart_cycle_seconds', state['chart_cycle_seconds'])
     increment = data.get('phase_increment_kw', state['phase_increment_kw'])
@@ -319,19 +328,22 @@ async def save_settings(request: Request):
         raise HTTPException(status_code=400, detail='Chart auto-cycle must be true or false')
     if type(seconds) is not int or not 1 <= seconds <= CHART_CYCLE_MAX_SECONDS:
         raise HTTPException(status_code=400, detail='Chart cycle interval must be between 1 and 3600 seconds')
-    if type(increment) is not int or not 1 <= increment <= PHASE_INCREMENT_MAX_KW:
-        raise HTTPException(status_code=400, detail='Phase rounding must be a whole number between 1 and 1000 kW')
+    if type(increment) not in (int, float) or increment not in PHASE_INCREMENTS_KW:
+        raise HTTPException(status_code=400, detail='Phase rounding must be 0.2, 0.5 or 1 kW')
+    increment = PHASE_INCREMENTS_KW[PHASE_INCREMENTS_KW.index(increment)]
     try:
         with state['db']:
             state['db'].executemany('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)', [
                 ('chart_range_hours', str(hours)), ('chart_auto_cycle', str(enabled).lower()),
-                ('chart_cycle_seconds', str(seconds)), ('phase_increment_kw', str(increment))])
+                ('chart_cycle_seconds', str(seconds)), ('chart_smoothing', str(smoothing).lower()),
+                ('phase_increment_kw', str(increment))])
     except sqlite3.Error:
         log.error('Unable to save chart settings')
         raise HTTPException(status_code=503, detail='Unable to save chart settings')
     state['chart_range_hours'] = hours
     state['chart_auto_cycle'] = enabled
     state['chart_cycle_seconds'] = seconds
+    state['chart_smoothing'] = smoothing
     state['phase_increment_kw'] = increment
     state['errors'].pop('settings', None)
     return {key: state[key] for key in SETTINGS_KEYS}
@@ -346,6 +358,16 @@ async def gateways():
     if state['db'] is None:
         raise HTTPException(status_code=503, detail='Application database unavailable')
     return {'gateways': [public_gateway(gateway) for gateway in state['gateways']]}
+
+
+@app.get('/api/gateways/{gateway_id}/token')
+async def gateway_token(gateway_id: str):
+    if state['db'] is None:
+        raise HTTPException(status_code=503, detail='Application database unavailable')
+    gateway = next((g for g in state['gateways'] if g['id'] == gateway_id), None)
+    if gateway is None:
+        raise HTTPException(status_code=404, detail='Gateway not found')
+    return JSONResponse({'token': gateway['token']}, headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/api/gateways/{gateway_id}/data/{resource}')
@@ -558,7 +580,7 @@ async def gateway_input(request, gateway_id=None):
         raise HTTPException(status_code=400, detail='Invalid JSON')
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail='Expected a gateway object')
-    identifier = gateway_id if gateway_id is not None else data.get('id')
+    identifier = data.get('id', gateway_id)
     if not isinstance(identifier, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', identifier) or identifier in ('setup', 'database', 'configuration', 'settings'):
         raise HTTPException(status_code=400, detail='ID must contain only letters, numbers, underscores or hyphens and be 1-64 characters')
     kind = data.get('type', 'iq_gateway')
@@ -573,10 +595,10 @@ async def gateway_input(request, gateway_id=None):
         raise HTTPException(status_code=400, detail='Enter a valid controller IP address')
     token = data.get('token', '')
     if not isinstance(token, str):
-        raise HTTPException(status_code=400, detail='Invalid API key')
+        raise HTTPException(status_code=400, detail='Invalid API token')
     token = token.strip()
     if (not token and gateway_id is None) or len(token) > 8192 or any(ord(char) < 33 or ord(char) > 126 for char in token):
-        raise HTTPException(status_code=400, detail='Enter a valid API key without spaces')
+        raise HTTPException(status_code=400, detail='Enter a valid API token without spaces')
     verify_tls, site_meter = data.get('verify_tls', False), data.get('site_meter', False)
     if not isinstance(verify_tls, bool) or not isinstance(site_meter, bool):
         raise HTTPException(status_code=400, detail='TLS and site meter settings must be true or false')
@@ -590,21 +612,29 @@ async def save_gateway(request: Request, gateway_id: str = None):
     if db is None:
         raise HTTPException(status_code=503, detail='Application database unavailable')
     gateway = await gateway_input(request, gateway_id)
-    existing = next((g for g in state['gateways'] if g['id'] == gateway['id']), None)
-    if gateway_id is None and existing:
-        raise HTTPException(status_code=409, detail='Gateway ID already exists')
+    previous_id = gateway_id if gateway_id is not None else gateway['id']
+    existing = next((g for g in state['gateways'] if g['id'] == previous_id), None)
     if gateway_id is not None and not existing:
         raise HTTPException(status_code=404, detail='Gateway not found')
+    renamed = gateway_id is not None and gateway['id'] != gateway_id
+    if (gateway_id is None or renamed) and any(g['id'] == gateway['id'] for g in state['gateways']):
+        raise HTTPException(status_code=409, detail='Gateway ID already exists')
     if existing and not gateway['token']:
         gateway['token'] = existing['token']
     try:
         with db:
+            if renamed:
+                # Recorded history follows the controller to its new ID.
+                db.execute('UPDATE gateways SET id=? WHERE id=?', (gateway['id'], gateway_id))
+                db.execute('UPDATE samples SET gateway_id=? WHERE gateway_id=?', (gateway['id'], gateway_id))
+                db.execute('UPDATE phase_samples SET gateway_id=? WHERE gateway_id=?', (gateway['id'], gateway_id))
             if gateway['site_meter']:
                 db.execute('UPDATE gateways SET site_meter=0')
             db.execute('INSERT OR REPLACE INTO gateways(id,type,host,token,verify_tls,site_meter) VALUES (?,?,?,?,?,?)',
                        (gateway['id'], gateway['type'], gateway['host'], gateway['token'], gateway['verify_tls'], gateway['site_meter']))
-        state['latest'].pop(gateway['id'], None)
-        state['errors'].pop(gateway['id'], None)
+        for identifier in (previous_id, gateway['id']):
+            state['latest'].pop(identifier, None)
+            state['errors'].pop(identifier, None)
         refresh_gateways()
     except sqlite3.Error:
         log.error('Unable to save gateway settings')

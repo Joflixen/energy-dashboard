@@ -50,6 +50,37 @@ def test_setup_persists_without_exposing_key(settings):
         assert client.get('/api/gateways').json()['gateways'] == []
         assert 'setup' in client.get('/api/live').json()['errors']
 
+
+def test_saved_token_can_be_viewed_and_replaced(settings):
+    with TestClient(app) as client:
+        assert client.get('/api/gateways/missing/token').status_code == 404
+        assert client.post('/api/gateways', json=gateway()).status_code == 201
+        response = client.get('/api/gateways/primary/token')
+        assert response.json() == {'token': 'private-test-key'}
+        assert response.headers['cache-control'] == 'no-store'
+        assert client.put('/api/gateways/primary', json=gateway(token='replacement')).status_code == 200
+        assert client.get('/api/gateways/primary/token').json() == {'token': 'replacement'}
+        assert client.delete('/api/gateways/primary').status_code == 204
+        assert client.get('/api/gateways/primary/token').status_code == 404
+
+
+def test_renaming_gateway_keeps_token_and_history(settings):
+    with TestClient(app) as client:
+        from app.main import state
+        assert client.post('/api/gateways', json=gateway()).status_code == 201
+        assert client.post('/api/gateways', json=gateway(id='other', site_meter=False)).status_code == 201
+        with state['db'] as db:
+            db.execute("INSERT INTO samples(gateway_id) VALUES ('primary')")
+            db.execute("INSERT INTO phase_samples(gateway_id) VALUES ('primary')")
+        assert client.put('/api/gateways/primary', json=gateway(id='other', token='')).status_code == 409
+        assert client.put('/api/gateways/primary', json=gateway(id='bad id', token='')).status_code == 400
+        assert client.put('/api/gateways/primary', json=gateway(id='house', token='')).status_code == 200
+        assert [g['id'] for g in client.get('/api/gateways').json()['gateways']] == ['house', 'other']
+        assert client.get('/api/gateways/house/token').json() == {'token': 'private-test-key'}
+        for table in ('samples', 'phase_samples'):
+            assert state['db'].execute(f'SELECT DISTINCT gateway_id FROM {table}').fetchall() == [('house',)]
+
+
 def test_battery_endpoint_uses_battery_gateway_and_reports_errors(settings, monkeypatch):
     async def resource(self,name):
         assert name=='inventory'
@@ -155,21 +186,23 @@ def test_phase_samples_are_recorded_and_scale_uses_five_minute_site_averages(tmp
                             ('primary',(now-timedelta(hours=23)).isoformat(),4000,100,0))
         state['db'].commit()
         assert client.get('/api/live').json()['phase_scale_w']==2000
+        # A 0.2kW step must produce exact watt limits.
+        assert client.put('/api/settings',json={'phase_increment_kw':0.2}).status_code==200
+        assert client.get('/api/live').json()['phase_scale_w']==2000
         state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
                             ('primary',now.isoformat(),0,4001,0))
         state['db'].commit()
-        assert client.get('/api/live').json()['phase_scale_w']==4000
+        # The five-minute phase B average is now 3000.5W.
+        assert client.get('/api/live').json()['phase_scale_w']==3200
         assert client.get('/api/live').json()['phase_peak_w']=={'A':4000,'B':4001,'C':0}
-        assert client.put('/api/settings',json={'chart_range_hours':24,'phase_increment_kw':5}).status_code==200
-        assert client.get('/api/live').json()['phase_scale_w']==5000
-        state['db'].execute('INSERT INTO phase_samples VALUES (?,?,?,?,?)',
-                            ('primary',now.isoformat(),0,9002,0))
-        state['db'].commit()
-        assert client.get('/api/live').json()['phase_scale_w']==10000
+        assert client.put('/api/settings',json={'phase_increment_kw':0.5}).status_code==200
+        assert client.get('/api/live').json()['phase_scale_w']==3500
+        assert client.put('/api/settings',json={'phase_increment_kw':1}).status_code==200
+        assert client.get('/api/live').json()['phase_scale_w']==4000
         state['db'].execute('DELETE FROM phase_samples WHERE gateway_id=? AND timestamp>=?',
                             ('primary',(now-timedelta(minutes=5)).isoformat()))
         state['db'].commit()
-        assert client.get('/api/live').json()['phase_scale_w']==5000
+        assert client.get('/api/live').json()['phase_scale_w']==2000
 
 
 @pytest.mark.parametrize('content,message', [
@@ -290,15 +323,19 @@ def test_24_hour_history_is_not_limited_to_5000_samples(settings):
 
 def test_chart_range_persists_and_rejects_invalid_values(settings):
     with TestClient(app) as client:
-        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'phase_increment_kw':2}
-        saved={'chart_range_hours':168,'chart_auto_cycle':True,'chart_cycle_seconds':7,'phase_increment_kw':5}
+        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'chart_smoothing':False,'phase_increment_kw':1}
+        saved={'chart_range_hours':168,'chart_auto_cycle':True,'chart_cycle_seconds':7,'chart_smoothing':True,'phase_increment_kw':0.2}
         assert client.put('/api/settings',json=saved).json()==saved
+        # The Auto-switch button saves only its own setting.
+        assert client.put('/api/settings',json={'chart_auto_cycle':False}).json()=={**saved,'chart_auto_cycle':False}
+        assert client.put('/api/settings',json={'chart_auto_cycle':True}).json()==saved
+        assert client.put('/api/settings',json={'chart_smoothing':1}).status_code==400
         assert client.put('/api/settings',json={'chart_range_hours':25}).status_code==400
         assert client.put('/api/settings',json={'chart_range_hours':True}).status_code==400
         assert client.put('/api/settings',json={'chart_range_hours':24,'chart_auto_cycle':1}).status_code==400
         for seconds in (0,3601,True,2.5):
             assert client.put('/api/settings',json={'chart_range_hours':24,'chart_cycle_seconds':seconds}).status_code==400
-        for increment in (0,1001,True,2.5,'5'):
+        for increment in (0,2,5,0.3,True,'0.5'):
             assert client.put('/api/settings',json={'chart_range_hours':24,'phase_increment_kw':increment}).status_code==400
         assert client.put('/api/settings',json={'chart_range_hours':6}).json()=={**saved,'chart_range_hours':6}
     with TestClient(app) as client:
@@ -312,8 +349,18 @@ def test_invalid_saved_chart_cycle_settings_are_reported(settings):
                                 [('chart_auto_cycle','invalid'),('chart_cycle_seconds','0')])
         state['db'].commit()
     with TestClient(app) as client:
-        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'phase_increment_kw':2}
+        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'chart_smoothing':False,'phase_increment_kw':1}
         assert 'settings' in client.get('/api/live').json()['errors']
+
+def test_legacy_whole_kw_phase_increment_becomes_one(settings):
+    from app.main import state
+    with TestClient(app):
+        state['db'].execute('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)',('phase_increment_kw','5'))
+        state['db'].commit()
+    with TestClient(app) as client:
+        assert client.get('/api/settings').json()['phase_increment_kw']==1
+        assert 'settings' not in client.get('/api/live').json()['errors']
+
 
 def test_invalid_saved_phase_increment_is_reported(settings):
     from app.main import state
@@ -321,7 +368,7 @@ def test_invalid_saved_phase_increment_is_reported(settings):
         state['db'].execute('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)',('phase_increment_kw','0'))
         state['db'].commit()
     with TestClient(app) as client:
-        assert client.get('/api/settings').json()['phase_increment_kw']==2
+        assert client.get('/api/settings').json()['phase_increment_kw']==1
         assert 'settings' in client.get('/api/live').json()['errors']
 
 

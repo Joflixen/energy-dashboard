@@ -40,7 +40,9 @@ def normalise(payload,source,kind='live'):
         if soc is None: soc=num(nested(payload,'battery','soc'))
         if soc is None: soc=num(nested(payload,'storage','soc'))
         if soc is not None and not 0<=soc<=100: soc=None
-        return dict(gateway_id=source,timestamp=timestamp(),solar_w=power('pv'),load_w=power('load'),grid_w=power('grid'),battery_w=power('storage'),battery_soc=soc,battery_capacity_kwh=num(nested(payload,'battery','usable_capacity_kwh')),phase_load_w=phase_loads(meters))
+        reserve=num(nested(meters,'backup_soc'))
+        if reserve is not None and not 0<=reserve<=100: reserve=None
+        return dict(battery_reserve_percent=reserve,gateway_id=source,timestamp=timestamp(),solar_w=power('pv'),load_w=power('load'),grid_w=power('grid'),battery_w=power('storage'),battery_soc=soc,battery_capacity_kwh=num(nested(payload,'battery','usable_capacity_kwh')),phase_load_w=phase_loads(meters))
     if kind=='energy':
         solar=num(nested(payload,'production','pcu','wattsNow'))
     elif kind=='production_v1':
@@ -145,10 +147,12 @@ def aggregate(records,configs,battery_cfg=None):
     b=battery_record(records)
     soc=b['battery_soc'] if b else None;power=b['battery_w'] if b else None
     capacity=(b.get('battery_capacity_kwh') if b else None) or battery_cfg.get('usable_capacity_kwh')
-    reserve=float(battery_cfg.get('reserve_percent',10));runtime=None
+    reserve=b.get('battery_reserve_percent') if b else None
+    if reserve is None: reserve=float(battery_cfg.get('reserve_percent',10))
+    runtime=None
     if soc is not None and capacity is not None and power is not None and power > 50:
         runtime=max(0,(soc-reserve)/100*float(capacity)/(power/1000))
-    result=dict(solar_w=sum(solar) if solar else None,load_w=site['load_w'] if site else None,grid_w=site['grid_w'] if site else None,phase_load_w=site.get('phase_load_w') if site else None,battery_present=b is not None,battery_soc=soc,battery_w=power,battery_runtime_hours=runtime,gateways=records)
+    result=dict(solar_w=sum(solar) if solar else None,load_w=site['load_w'] if site else None,grid_w=site['grid_w'] if site else None,phase_load_w=site.get('phase_load_w') if site else None,battery_present=b is not None,battery_soc=soc,battery_w=power,battery_runtime_hours=runtime,battery_reserve_percent=reserve if b else None,gateways=records)
     result.update(estimate_flow_routes(result))
     return result
 

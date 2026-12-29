@@ -255,9 +255,11 @@ h2 {
   color: var(--color-grid);
   transform: translateX(-50%);
 }
+/* Home and the combined battery move this far towards the centre line. */
+.flow-body { --flow-inset: 30px; }
 .flow-home {
   top: calc(50% - 32px);
-  left: 40%;
+  left: calc(40% + var(--flow-inset));
   width: 64px;
   color: var(--color-home);
   transform: translateX(-50%);
@@ -268,17 +270,17 @@ h2 {
   position: absolute;
   top: 50%;
   left: 0;
-  right: calc(60% + 34px);
+  right: calc(60% + 34px - var(--flow-inset));
   height: 60%;
   color: var(--color-home);
   transform: translateY(-50%);
 }
-.phase-bars { display: flex; height: 100%; }
+.phase-bars { display: flex; height: 100%; margin-left: 38px; }
 .phase-bars::before, .phase-bars::after { content: ''; flex: 1; }
 .phase-column { position: relative; flex: 4; min-width: 0; height: 100%; }
 .phase-name, .phase-value, .phase-track { position: absolute; left: 50%; transform: translateX(-50%); }
 .phase-name { bottom: calc(100% + 4px); font-size: .7rem; }
-.phase-track { top: 0; bottom: 0; width: 6px; border: 1px solid currentColor; }
+.phase-track { top: 0; bottom: 0; width: 12px; border: 1px solid currentColor; }
 .phase-fill { position: absolute; bottom: 0; left: 0; right: 0; background: currentColor; }
 .phase-value {
   top: calc(100% + 6px);
@@ -290,10 +292,21 @@ h2 {
 .phase-scale {
   position: absolute;
   top: 0;
-  transform: translateY(-50%);
+  bottom: 0;
+  left: 0;
+  width: 38px;
   color: #e0e6ea;
-  font-size: .7rem;
+  font-size: .65rem;
   white-space: nowrap;
+}
+.phase-scale span { position: absolute; right: 0; transform: translateY(50%); }
+.phase-scale span::after {
+  display: inline-block;
+  width: 4px;
+  margin-left: 2px;
+  border-top: 1px solid #8a969f;
+  vertical-align: middle;
+  content: "";
 }
 .phase-message {
   position: absolute;
@@ -314,7 +327,7 @@ h2 {
 .battery-combined {
   position: absolute;
   top: 50%;
-  left: 60%;
+  left: calc(60% - var(--flow-inset));
   display: grid;
   height: 100%;
   width: min(50%, 90px);
@@ -362,7 +375,7 @@ h2 {
 .battery-details {
   position: absolute;
   top: 50%;
-  left: calc(60% + 32px);
+  left: calc(60% + 32px - var(--flow-inset));
   width: 54px;
   max-height: 100%;
   overflow: auto;
@@ -410,7 +423,7 @@ h2 {
   padding: 8px;
 }
 
-#summary-content { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 0; }
+#summary-content { display: flex; flex: 0 0 auto; flex-direction: column; min-width: 0; }
 .summary-heading { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #606b75; }
 .summary-heading a { color: #a8d7ff; font-size: .8rem; }
 .summary-panel h2 {
@@ -494,17 +507,14 @@ h2 {
   padding: 5px 12px;
 }
 
+#chart-auto-switch {
+  margin-left: auto;
+}
+
 .chart-controls button[aria-pressed=false] {
   background: #303b40;
   border-color: #8a969f;
 }
-
-#chart-settings-form select {
-  max-width: 220px;
-  margin: 0 8px;
-}
-
-#chart-cycle-seconds { width: 85px; margin: 0 8px; }
 
 small {
   color: #e0e6ea;
@@ -538,53 +548,153 @@ section p {
   color: #e0e6ea;
 }
 
-#settings-dialog {
-  width: min(920px, calc(100% - 32px));
-  max-width: none;
-  max-height: calc(100% - 32px);
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: inherit;
+body.settings-open main,
+body.settings-open .panel-tabs { display: none; }
+
+/* Settings and the dialog never shrink below full size with the scaled dashboard. */
+.settings-view,
+#gateway-dialog {
+  zoom: calc(max(1, var(--dashboard-scale, 1)) / var(--dashboard-scale, 1));
+  font-size: 16px;
+  line-height: 1.45;
 }
 
-#settings-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.7);
+.settings-view {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 12px 16px;
 }
 
-.setup-heading {
+.settings-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+.settings-heading,
+.settings-card-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
 
-.setup-heading h2 {
-  margin: 0;
-  border: 0;
-  padding: 0;
+.settings-heading h2 { margin: 0; padding: 0; border: 0; }
+.settings-heading .message { margin: 0 0 0 auto; }
+.settings-card { padding: 12px 16px; background: #2b3035; }
+.settings-card h3 { margin: 0; font-size: 1.15rem; }
+.settings-card > h3 { margin-bottom: 10px; }
+
+.settings-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 12px;
 }
+
+#gateway-list { margin: 10px 0 0; padding: 0; list-style: none; }
+#gateway-list li {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  border: 1px solid #56616b;
+  background: #363d43;
+}
+#gateway-list li.empty { display: block; border-style: dashed; }
+
+.token {
+  display: block;
+  width: 100%;
+  font: 13px/1.4 Consolas, monospace;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.hint { margin: 10px 0 0; color: #c2cbd2; font-size: .9rem; }
+.settings-view a,
+#gateway-dialog a { color: #a8d7ff; }
+.message { margin: 10px 0 0; color: #ffdfaa; }
+.message:empty { display: none; }
+
+#gateway-dialog {
+  width: min(760px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100% - 16px);
+  padding: 14px 20px;
+  border: 1px solid #8a969f;
+  border-radius: 4px;
+  background: #2b3035;
+  color: #f4f6f7;
+}
+
+#gateway-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+#gateway-dialog h2 { margin: 0 0 10px; font-size: 1.3rem; }
+#gateway-dialog .check { margin: 8px 0 0; }
+#gateway-dialog .hint { margin-top: 8px; }
 
 .setup-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
 }
 
-.setup-fields label {
+.field {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
+.settings-card .field { margin: 8px 0; max-width: 320px; }
+.settings-card .check { margin: 10px 0 0; }
+.settings-card :is(select, input:not([type=checkbox], [type=radio])) { padding: 7px 10px; }
+
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.segmented legend { margin-bottom: 6px; padding: 0; }
+.segmented label { position: relative; }
+.segmented input { position: absolute; opacity: 0; }
+.segmented span {
+  display: block;
+  padding: 8px 18px;
+  border: 1px solid #8a969f;
+  background: #303b40;
+  cursor: pointer;
+}
+.segmented input:checked + span { border-color: #1685ee; background: #167fe0; }
+.segmented input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+button.danger { margin-right: auto; border-color: #e0605a; background: #a8322d; }
+button.danger:hover { background: #8c2723; }
+
 input,
 select,
+textarea,
 button {
   font: inherit;
 }
 
-input:not([type=checkbox]),
+input[type=checkbox] { width: 18px; height: 18px; margin: 0 8px 0 0; vertical-align: -3px; }
+
+input:not([type=checkbox], [type=radio]),
+textarea,
 select {
   width: 100%;
   padding: 10px;
@@ -607,8 +717,15 @@ button:hover {
   background: #096abf;
 }
 
+button.secondary {
+  border-color: #8a969f;
+  background: #303b40;
+}
+
+a:focus-visible,
 button:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
@@ -622,17 +739,6 @@ button:disabled {
 .check {
   display: block;
   margin: 14px 0;
-}
-
-#gateway-list li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-#setup-message {
-  color: #ffdfaa;
 }
 
 body,
@@ -675,13 +781,13 @@ body,
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .flow-panel { align-self: start; }
   .flow-body { flex: none; height: 680px; }
-  .flow-home { left: 50%; }
-  .phase-monitor { right: calc(50% + 34px); height: max(55px, calc(60% - 144px)); }
+  .flow-home { left: calc(50% + var(--flow-inset)); }
+  .phase-monitor { right: calc(50% + 34px - var(--flow-inset)); height: max(55px, calc(60% - 144px)); }
   .flow-label { transform: translate(-100%, -125%); }
   .flow-label[data-route=grid-home] { transform: translate(-100%, 0); }
   .flow-label[data-route=grid-battery],
   .flow-label[data-route=battery-grid] { transform: translate(-100%, 0); }
-  .battery-combined { left: 50%; height: calc(100% - 240px); }
+  .battery-combined { left: calc(50% - var(--flow-inset)); height: calc(100% - 240px); }
   #runtime { transform: translateX(-30px); }
   .battery-details { left: auto; right: 0; width: max(54px, 30%); }
   /* Keep the phone meter clear of the individual battery status column. */

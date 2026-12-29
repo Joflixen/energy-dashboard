@@ -165,14 +165,23 @@ function renderBatteries(data){
     el('battery-inventory-message').hidden=!!data.batteries.length;
     el('battery-inventory-message').textContent=data.batteries.length?'':'No batteries reported.';
 }
+function phaseTicks(top){
+    const step=[.2,.5,1,2,5,10,20,50,100,200,500].find(value=>top/value<=5)??Math.ceil(top/5);
+    const ticks=[];
+    // Skip a marker that would crowd the top of the scale.
+    for(let i=0;i*step<=top-step/2;i++)ticks.push(Number((i*step).toFixed(1)));
+    return [...ticks,top];
+}
 function renderPhaseLoads(data){
     const phases=data?.phase_load_w,scale=data?.phase_scale_w;
     const names=phases&&typeof phases==='object'&&!Array.isArray(phases)?Object.keys(phases).sort():[];
     const valid=names.length>=1&&names.length<=3&&names.every((name,index)=>name==='ABC'[index]&&
         (phases[name]===null||(Number.isFinite(phases[name])&&phases[name]>=0)));
     const validScale=Number.isFinite(scale)&&scale>0&&valid;
-    el('phase-scale').textContent=validScale?(scale/1000).toFixed(0)+' kW':'';
-    if(valid)el('phase-scale').style.left='calc('+(100*(2*names.length-.5)/(2*names.length+1))+'% + 6px)';
+    el('phase-scale').replaceChildren(...(validScale?phaseTicks(scale/1000).map(value=>{
+        const tick=document.createElement('span');
+        tick.textContent=value+' kW';tick.style.bottom=100*value*1000/scale+'%';return tick;
+    }):[]));
     el('phase-message').hidden=valid&&validScale;
     el('phase-message').textContent=valid?'Phase scale unavailable':'Phase loads unavailable';
     el('phase-bars').replaceChildren(...(valid?names.map(name=>{
@@ -236,6 +245,53 @@ function chart(history){
     for(const [mode,id] of [['detail','chart-live-plot'],['daily','chart-daily-plot']])
         drawChart(history,mode,el(id));
 }
+// Weighted moving average; the window shrinks at segment ends so first and latest readings stay exact.
+function smoothSegment(segment){
+    return segment.map((point,i)=>{
+        const radius=Math.min(2,i,segment.length-1-i);
+        let sum=0,total=0;
+        for(let j=-radius;j<=radius;j++){const weight=radius+1-Math.abs(j);sum+=segment[i+j].v*weight;total+=weight}
+        return {...point,v:sum/total};
+    });
+}
+function drawSeries(ctx,points,valueOf,valid,current,t1,x,y){
+    const segments=[];let previous=null;
+    for(const b of points){
+        const v=valueOf(b);
+        if(!valid(v)){previous=null;continue}
+        if(previous==null||b.time-previous.time>Math.max(previous.interval,b.interval)*1000)segments.push([]);
+        segments[segments.length-1].push({t:b.time,v,size:3});previous=b;
+    }
+    if(valid(current)){
+        if(!previous||t1-previous.time>60000)segments.push([]);
+        segments[segments.length-1].push({t:t1,v:current,size:4});
+    }
+    ctx.beginPath();
+    for(const segment of segments){
+        const line=(chartSmoothing?smoothSegment(segment):segment).map(p=>({px:x(p.t),py:y(p.v),size:p.size}));
+        ctx.moveTo(line[0].px,line[0].py);
+        for(let i=1;i<line.length;i++){
+            const p=line[i],next=line[i+1];
+            // Curving towards midpoints rounds corners without overshooting the plotted values.
+            if(chartSmoothing&&next)ctx.quadraticCurveTo(p.px,p.py,(p.px+next.px)/2,(p.py+next.py)/2);
+            else ctx.lineTo(p.px,p.py);
+        }
+        for(const p of line)if(!chartSmoothing||p.size===4||line.length===1)
+            ctx.fillRect(p.px-Math.floor(p.size/2),p.py-Math.floor(p.size/2),p.size,p.size);
+    }
+    ctx.stroke();
+}
+function powerTicks(min,max){
+    const step=Math.max(200,Math.ceil((max-min)/800)*200);
+    let ticks=[0];
+    for(let v=step;v<max;v+=step)ticks.push(v);
+    for(let v=-step;v>min;v-=step)ticks.push(v);
+    for(const bound of [max,min]){
+        if(Math.abs(bound)<step/2)continue;
+        ticks=ticks.filter(v=>v===0||Math.abs(bound-v)>=step/2);ticks.push(bound);
+    }
+    return ticks;
+}
 function drawChart(history,mode,c){
     const dpr=(devicePixelRatio||1)*dashboardScale,w=Math.max(280,c.clientWidth),h=Math.max(100,c.clientHeight);
     c.width=w*dpr;c.height=h*dpr;const ctx=c.getContext('2d');ctx.scale(dpr,dpr);
@@ -266,7 +322,7 @@ function drawChart(history,mode,c){
     const hasSoc=points.some(b=>validSoc(b.soc))||validSoc(liveSoc);
     chartHasSoc[mode]=hasSoc;
     if(mode===chartMode)el('legend-battery').hidden=!hasSoc;
-    const right=w-(hasSoc?45:15);
+    const right=w-45;
     const solarCurrent=history.solar_sources.length&&history.solar_sources.every(id=>recent.has(id)&&validPower(recent.get(id).solar_w))
         ?history.solar_sources.reduce((sum,id)=>sum+recent.get(id).solar_w,0):null;
     const site=recent.get(history.site_meter);
@@ -283,7 +339,7 @@ function drawChart(history,mode,c){
         if(validPower(s.current)){min=Math.min(min,s.current);max=Math.max(max,s.current)}
     }
     if(min===max)max=1000;
-    const decimals=Math.min(3,Math.max(1,Math.ceil(-Math.log10((max-min)/4000))));
+    min=Math.floor(min/200)*200;max=Math.ceil(max/200)*200;
     const x=t=>{
         const age=Math.max(0,Math.min(duration,t1-t));
         const fraction=mode==='detail'?1-Math.log1p(age/120000)/Math.log1p(duration/120000):
@@ -291,11 +347,19 @@ function drawChart(history,mode,c){
         return 45+fraction*(right-45);
     },y=v=>20+(max-v)/(max-min)*(h-55);
     ctx.strokeStyle='#84919a';ctx.fillStyle='#f4f6f7';ctx.font='12px Arial';
-    for(let i=0;i<5;i++){const v=max-(max-min)*i/4,yy=y(v);ctx.beginPath();ctx.moveTo(45,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillText(Number((v/1000).toFixed(decimals)).toFixed(decimals)+'k',2,yy+4)}
-    if(hasSoc){
-        ctx.fillStyle=palette.getPropertyValue('--color-battery').trim();
-        for(let i=0;i<5;i++)ctx.fillText((100-i*25)+'%',right+6,20+i*(h-55)/4+4);
-        ctx.fillStyle='#f4f6f7';
+    for(const v of powerTicks(min,max)){
+        const yy=y(v);ctx.beginPath();ctx.moveTo(45,yy);ctx.lineTo(right,yy);ctx.stroke();
+        ctx.fillText(v===0?'0kW':(v/1000).toFixed(1)+'kW',2,yy+4);
+    }
+    const batteryColor=palette.getPropertyValue('--color-battery').trim();
+    const ySoc=v=>20+(100-v)/100*(h-55);
+    ctx.fillStyle=batteryColor;
+    for(const v of [100,75,50,25,0])ctx.fillText(v+'%',right+6,ySoc(v)+4);
+    ctx.fillStyle='#f4f6f7';
+    const reserve=lastLive?.battery_reserve_percent;
+    if(validSoc(reserve)){
+        ctx.save();ctx.strokeStyle=batteryColor;ctx.globalAlpha=.6;ctx.lineWidth=1.5;ctx.setLineDash([2,4]);
+        ctx.beginPath();ctx.moveTo(45,ySoc(reserve));ctx.lineTo(right,ySoc(reserve));ctx.stroke();ctx.restore();
     }
     const axisLabelX=(label,t)=>{
         const width=ctx.measureText(label).width;
@@ -323,33 +387,14 @@ function drawChart(history,mode,c){
         }
         axisLabel(last,end);
     }
+    ctx.lineWidth=2;
     for(const s of series){
-        ctx.strokeStyle=s.color;ctx.fillStyle=s.color;ctx.lineWidth=2;ctx.beginPath();let previous=null;
-        for(const b of points){
-            const v=s.value(b);
-            if(!validPower(v)){previous=null;continue}
-            if(previous==null || b.time-previous.time>Math.max(previous.interval,b.interval)*1000)ctx.moveTo(x(b.time),y(v));else ctx.lineTo(x(b.time),y(v));
-            ctx.fillRect(x(b.time)-1,y(v)-1,3,3);previous=b;
-        }
-        if(validPower(s.current)){
-            if(previous && t1-previous.time<=60000)ctx.lineTo(x(t1),y(s.current));else ctx.moveTo(x(t1),y(s.current));
-            ctx.fillRect(x(t1)-2,y(s.current)-2,4,4);
-        }
-        ctx.stroke();
+        ctx.strokeStyle=s.color;ctx.fillStyle=s.color;
+        drawSeries(ctx,points,s.value,validPower,s.current,t1,x,y);
     }
     if(hasSoc){
-        const ySoc=v=>20+(100-v)/100*(h-55);
-        ctx.strokeStyle=palette.getPropertyValue('--color-battery').trim();ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=2;ctx.beginPath();let previous=null;
-        for(const b of points){
-            if(!validSoc(b.soc)){previous=null;continue}
-            if(previous==null || b.time-previous.time>Math.max(previous.interval,b.interval)*1000)ctx.moveTo(x(b.time),ySoc(b.soc));else ctx.lineTo(x(b.time),ySoc(b.soc));
-            ctx.fillRect(x(b.time)-1,ySoc(b.soc)-1,3,3);previous=b;
-        }
-        if(validSoc(liveSoc)){
-            if(previous && t1-previous.time<=60000)ctx.lineTo(x(t1),ySoc(liveSoc));else ctx.moveTo(x(t1),ySoc(liveSoc));
-            ctx.fillRect(x(t1)-2,ySoc(liveSoc)-2,4,4);
-        }
-        ctx.stroke();
+        ctx.strokeStyle=batteryColor;ctx.fillStyle=batteryColor;
+        drawSeries(ctx,points,b=>b.soc,validSoc,liveSoc,t1,x,ySoc);
     }
 }
 async function getApi(path){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);try{let response;try{response=await fetch(path,{signal:controller.signal})}catch{throw Error(path+(controller.signal.aborted?': request timed out':': unable to reach the dashboard API'))}if(!response.ok)throw Error(path+': HTTP '+response.status);try{return await response.json()}catch{throw Error(path+(controller.signal.aborted?': request timed out':': invalid JSON response'))}}finally{clearTimeout(timer)}}
@@ -367,11 +412,12 @@ async function updateLive(){
         const d=await getApi('/api/live');
         if(!d || !Array.isArray(d.gateways) || !d.errors || typeof d.errors!=='object' || Array.isArray(d.errors))throw Error('/api/live: invalid response');
         const firstLive=!lastLive,previousBatterySource=batterySource(lastLive);
+        const previousReserve=lastLive?.battery_reserve_percent;
         live(d);lastLive=d;
         if(d.battery_present&&(firstLive||batterySource(d)!==previousBatterySource)){
             batteryInventoryUnavailable('Loading batteries…');updateBatteryInventory();
         }
-        if(firstLive && lastHistory)chart(lastHistory);
+        if((firstLive||d.battery_reserve_percent!==previousReserve) && lastHistory)chart(lastHistory);
         liveErrors=Object.entries(d.errors).map(([name,message])=>name+': '+message);
         liveStatus=d.gateways.length?'Live':'Waiting for gateway';
     }catch(error){
@@ -401,22 +447,82 @@ async function updateHistory(){
     }
 }
 
-let editing=null,configured=[];
-el('settings-open').addEventListener('click',()=>{
-    el('settings-dialog').showModal();el('settings-open').setAttribute('aria-expanded','true');
-    loadGateways().catch(()=>{});loadChartSettings().then(changed=>{if(changed)updateHistory()});
-});
-el('settings-close').addEventListener('click',()=>el('settings-dialog').close());
-el('settings-dialog').addEventListener('close',()=>{
-    el('settings-open').setAttribute('aria-expanded','false');
-    resetForm();el('setup-message').textContent='';
-});
-function resetForm(){
-    editing=null;el('gateway-form').reset();el('gateway-id').readOnly=false;
-    el('gateway-token').required=true;el('gateway-token').placeholder='';
-    el('gateway-meter').checked=configured.length===0;
-    el('gateway-save').textContent='Add controller';el('gateway-cancel').hidden=true;
+let editing=null,configured=[],editSequence=0;
+const gatewayTypes={iq_gateway:'IQ Gateway',system_controller:'System Controller',envoy_s:'Envoy-S'};
+function showSettings(){
+    const open=location.hash==='#settings';
+    document.body.classList.toggle('settings-open',open);el('settings-view').hidden=!open;
+    el('settings-open').setAttribute('aria-expanded',String(open));
+    if(!open){el('gateway-dialog').close();return}
+    el('controllers-message').textContent='';el('chart-settings-message').textContent='';
+    loadGateways().catch(()=>{});loadChartSettings().then(changed=>{if(changed)updateHistory();fitSettings()});
+    fitSettings();
 }
+// The settings page and controller dialog never scroll: shrink them when the window is too small.
+function fitContent(view){
+    const content=view.firstElementChild;
+    let scale=1;content.style.zoom='';
+    for(let pass=0;pass<4&&view.scrollHeight>view.clientHeight+1;pass++){
+        scale*=view.clientHeight/view.scrollHeight;content.style.zoom=String(scale);
+    }
+}
+function fitSettings(){
+    if(!el('settings-view').hidden)fitContent(el('settings-view'));
+    if(el('gateway-dialog').open)fitContent(el('gateway-dialog'));
+}
+el('settings-open').addEventListener('click',()=>{location.hash=location.hash==='#settings'?'':'settings'});
+el('settings-close').addEventListener('click',()=>{location.hash=''});
+window.addEventListener('hashchange',showSettings);
+// Opens the dialog to edit the given controller, or to add one when there is none.
+async function openGatewayDialog(g){
+    const sequence=++editSequence;
+    editing=g?g.id:null;el('gateway-form').reset();el('setup-message').textContent='';
+    el('gateway-dialog-title').textContent=g?'Edit controller':'Add controller';
+    el('gateway-delete').hidden=!g;el('gateway-delete').disabled=false;
+    el('gateway-meter').checked=g?g.site_meter:configured.length===0;
+    const token=el('gateway-token');
+    token.required=!g;token.disabled=!!g;token.placeholder=g?'Loading token...':'Paste the API token';
+    el('gateway-save').disabled=!!g;
+    if(g){
+        el('gateway-id').value=g.id;el('gateway-host').value=g.host;el('gateway-type').value=g.type;
+        el('gateway-tls').checked=g.verify_tls;
+    }
+    el('gateway-dialog').showModal();
+    fitSettings();
+    el(g?'gateway-host':'gateway-id').focus();    if(!g)return;
+    try{
+        const value=await gatewayToken(g.id);
+        if(sequence===editSequence)token.value=value;
+    }catch(error){
+        if(sequence===editSequence)el('setup-message').textContent='Unable to load API token: '+error.message;
+    }finally{
+        if(sequence===editSequence){
+            token.disabled=false;el('gateway-save').disabled=false;
+            token.placeholder='Leave blank to keep the current token';
+        }
+    }
+}
+async function gatewayToken(id){
+    const data=await setupRequest('/api/gateways/'+encodeURIComponent(id)+'/token');
+    if(typeof data?.token!=='string')throw Error('Invalid API token response');
+    return data.token;
+}
+el('gateway-delete').addEventListener('click',async()=>{
+    const id=editing,button=el('gateway-delete'),sequence=editSequence;
+    if(!id||!confirm('Delete controller '+id+'?'))return;
+    button.disabled=true;
+    try{await setupRequest('/api/gateways/'+encodeURIComponent(id),{method:'DELETE'})}
+    catch(error){
+        if(sequence===editSequence){el('setup-message').textContent='Unable to delete controller: '+error.message;button.disabled=false}
+        return;
+    }
+    if(sequence===editSequence)el('gateway-dialog').close();
+    el('controllers-message').textContent='Controller deleted.';
+    updateLive();updateHistory();loadEnergy();loadGateways().catch(()=>{});
+});
+el('gateway-add').addEventListener('click',()=>openGatewayDialog(null));
+el('gateway-cancel').addEventListener('click',()=>el('gateway-dialog').close());
+el('gateway-dialog').addEventListener('close',()=>{if(!el('gateway-dialog').open)editSequence++});
 async function setupRequest(path,options){
     let response;
     try{response=await fetch(path,options)}catch{throw Error('Unable to reach the dashboard API')}
@@ -432,44 +538,37 @@ async function loadGateways(){
         const data=await setupRequest('/api/gateways');
         if(!Array.isArray(data.gateways))throw Error('Invalid gateway settings response');
         configured=data.gateways;
-        el('gateway-list').replaceChildren(...configured.map(g=>{
-            const li=document.createElement('li'),text=document.createElement('span');
-            text.textContent=g.id+' — '+g.host+(g.site_meter?' (site meter)':'');
-            const edit=document.createElement('button');edit.type='button';edit.textContent='Edit';edit.setAttribute('aria-label','Edit '+g.id);
-            edit.addEventListener('click',()=>{
-                editing=g.id;el('gateway-id').value=g.id;el('gateway-id').readOnly=true;
-                el('gateway-host').value=g.host;el('gateway-type').value=g.type;
-                el('gateway-meter').checked=g.site_meter;el('gateway-tls').checked=g.verify_tls;
-                el('gateway-token').value='';el('gateway-token').required=false;el('gateway-token').placeholder='Leave blank to keep current key';
-                el('gateway-save').textContent='Save changes';el('gateway-cancel').hidden=false;el('setup-message').textContent='';
-                el('gateway-host').focus();
-            });
-            const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.setAttribute('aria-label','Remove '+g.id);
-            remove.addEventListener('click',async()=>{
-                if(!confirm('Remove controller '+g.id+'?'))return;
-                remove.disabled=true;
-                try{await setupRequest('/api/gateways/'+encodeURIComponent(g.id),{method:'DELETE'});await loadGateways();resetForm();el('setup-message').textContent='Controller removed.';updateLive();updateHistory();loadEnergy()}
-                catch(error){el('setup-message').textContent='Unable to remove controller: '+error.message}
-                finally{remove.disabled=false}
-            });
-            li.append(text,edit,remove);return li;
-        }));
-        if(!editing)el('gateway-meter').checked=configured.length===0;
-    }catch(error){el('setup-message').textContent='Unable to load controller settings: '+error.message;throw error}
+        const items=configured.map(g=>{
+            const make=(tag,className,text='')=>{const node=document.createElement(tag);node.className=className;node.textContent=text;return node};
+            const li=make('li',''),edit=make('button','','Edit');
+            edit.type='button';edit.setAttribute('aria-label','Edit '+g.id);
+            edit.addEventListener('click',()=>openGatewayDialog(g));
+            li.append(make('strong','',g.id),make('span','',gatewayTypes[g.type]||g.type),make('span','',g.host),edit);
+            return li;
+        });
+        if(!items.length){
+            const li=document.createElement('li');li.className='empty';li.textContent='No controllers connected yet.';items.push(li);
+        }
+        el('gateway-list').replaceChildren(...items);
+        fitSettings();
+    }catch(error){el('controllers-message').textContent='Unable to load controller settings: '+error.message;fitSettings();throw error}
 }
-el('gateway-cancel').addEventListener('click',()=>{resetForm();el('setup-message').textContent=''});
 el('gateway-form').addEventListener('submit',async event=>{
     event.preventDefault();const button=el('gateway-save');button.disabled=true;el('setup-message').textContent='Saving...';
-    const data={id:el('gateway-id').value.trim(),host:el('gateway-host').value.trim(),token:el('gateway-token').value,
+    // Pasted tokens often pick up line breaks, which the gateway token never contains.
+    const data={id:el('gateway-id').value.trim(),host:el('gateway-host').value.trim(),token:el('gateway-token').value.replace(/\s+/g,''),
         type:el('gateway-type').value,site_meter:el('gateway-meter').checked,verify_tls:el('gateway-tls').checked};
-    let saved=false;
+    const sequence=editSequence;
     try{
         await setupRequest(editing?'/api/gateways/'+encodeURIComponent(editing):'/api/gateways',
             {method:editing?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-        saved=true;el('gateway-token').value='';
-        await loadGateways();resetForm();el('setup-message').textContent='Controller saved. Checking connection...';updateLive();updateHistory();loadEnergy();
-    }catch(error){el('setup-message').textContent=(saved?'Controller saved, but settings could not be refreshed: ':'Unable to save controller: ')+error.message}
-    finally{button.disabled=false}
+    }catch(error){
+        if(sequence===editSequence){el('setup-message').textContent='Unable to save controller: '+error.message;button.disabled=false;fitSettings()}
+        return;
+    }
+    if(sequence===editSequence)el('gateway-dialog').close();
+    el('controllers-message').textContent='Controller saved. Checking connection...';
+    updateLive();updateHistory();loadEnergy();loadGateways().catch(()=>{});
 });
 function setChartRange(hours){
     if(chartHours!==hours){lastHistory=null;clearStatistics()}
@@ -478,18 +577,30 @@ function setChartRange(hours){
     el('statistics-range').textContent='Last '+label+' · interval averages';
     el('statistics-range').title='Based on recorded interval averages; missing data is excluded.';
 }
-let chartAutoCycle=false,chartCycleSeconds=10,chartCycleTimer=null;
+let chartAutoCycle=false,chartCycleSeconds=10,chartCycleTimer=null,chartSmoothing=false;
 function validChartSettings(settings){
     return settings&&[1,6,12,24,48,168].includes(settings.chart_range_hours)&&
         typeof settings.chart_auto_cycle==='boolean'&&Number.isInteger(settings.chart_cycle_seconds)&&
+        typeof settings.chart_smoothing==='boolean'&&
         settings.chart_cycle_seconds>=1&&settings.chart_cycle_seconds<=3600&&
-        Number.isInteger(settings.phase_increment_kw)&&settings.phase_increment_kw>=1&&settings.phase_increment_kw<=1000;
+        [.2,.5,1].includes(settings.phase_increment_kw);
 }
 function resetChartCycle(){
     clearInterval(chartCycleTimer);
     chartCycleTimer=chartAutoCycle?setInterval(()=>{
         setChartMode(chartMode==='detail'?'daily':'detail',false);
     },chartCycleSeconds*1000):null;
+}
+function setAutoCycle(enabled,seconds){
+    chartAutoCycle=enabled;chartCycleSeconds=seconds;
+    el('chart-auto-cycle').checked=enabled;el('chart-auto-switch').setAttribute('aria-pressed',String(enabled));
+    resetChartCycle();
+}
+function setSmoothing(enabled){
+    el('chart-smoothing').checked=enabled;
+    if(chartSmoothing===enabled)return;
+    chartSmoothing=enabled;
+    if(lastHistory)chart(lastHistory);
 }
 function setChartMode(mode,restartTimer=true){
     chartMode=mode;el('chart-track').dataset.mode=mode;
@@ -506,34 +617,57 @@ async function loadChartSettings(){
         const settings=await getApi('/api/settings');
         if(!validChartSettings(settings))throw Error('Invalid chart settings');
         const changed=chartHours!==settings.chart_range_hours;
-        setChartRange(settings.chart_range_hours);
-        chartAutoCycle=settings.chart_auto_cycle;chartCycleSeconds=settings.chart_cycle_seconds;
-        el('chart-auto-cycle').checked=chartAutoCycle;el('chart-cycle-seconds').value=String(chartCycleSeconds);
-        el('phase-increment').value=String(settings.phase_increment_kw);
-        resetChartCycle();
-        el('chart-warning').hidden=true;
+        applyChartSettings(settings);
         return changed;
     }catch(error){
         el('chart-warning').textContent='Unable to load display settings: '+error.message;
         el('chart-warning').hidden=false;
+        el('chart-settings-message').textContent=el('chart-warning').textContent;
         return false;
     }
 }
-el('chart-settings-form').addEventListener('submit',async event=>{
-    event.preventDefault();
-    const button=el('chart-settings-save');button.disabled=true;
+function applyChartSettings(settings){
+    setChartRange(settings.chart_range_hours);
+    el('chart-cycle-seconds').value=String(settings.chart_cycle_seconds);
+    document.querySelector(`[name="phase-increment"][value="${settings.phase_increment_kw}"]`).checked=true;
+    setAutoCycle(settings.chart_auto_cycle,settings.chart_cycle_seconds);
+    setSmoothing(settings.chart_smoothing);
+    el('chart-warning').hidden=true;
+}
+// Each control saves only its own setting; saves are queued so they apply in order.
+let settingsSave=Promise.resolve();
+el('chart-settings-form').addEventListener('submit',event=>event.preventDefault());
+el('chart-settings-form').addEventListener('change',event=>{
+    const input=event.target,message=el('chart-settings-message');
+    if(!input.checkValidity()){message.textContent='Not saved: '+input.validationMessage;return}
+    const change=input.name==='phase-increment'?{phase_increment_kw:Number(input.value)}:
+        {'chart-range':{chart_range_hours:Number(input.value)},
+            'chart-auto-cycle':{chart_auto_cycle:input.checked},
+            'chart-cycle-seconds':{chart_cycle_seconds:Number(input.value)},
+            'chart-smoothing':{chart_smoothing:input.checked}}[input.id];
+    message.textContent='Saving...';
+    settingsSave=settingsSave.then(async()=>{
+        try{
+            const settings=await setupRequest('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify(change)});
+            if(!validChartSettings(settings))throw Error('Invalid chart settings response');
+            applyChartSettings(settings);message.textContent='Saved.';updateHistory();updateLive();
+        }catch(error){
+            await loadChartSettings();message.textContent='Unable to save display settings: '+error.message;
+        }
+    });
+});
+el('chart-auto-switch').addEventListener('click',async()=>{
+    const button=el('chart-auto-switch');button.disabled=true;
     try{
         const settings=await setupRequest('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({chart_range_hours:Number(el('chart-range').value),
-                chart_auto_cycle:el('chart-auto-cycle').checked,
-                chart_cycle_seconds:Number(el('chart-cycle-seconds').value),
-                phase_increment_kw:Number(el('phase-increment').value)})});
+            body:JSON.stringify({chart_auto_cycle:!chartAutoCycle})});
         if(!validChartSettings(settings))throw Error('Invalid chart settings response');
-        setChartRange(settings.chart_range_hours);lastHistory=null;el('chart-warning').hidden=true;
-        chartAutoCycle=settings.chart_auto_cycle;chartCycleSeconds=settings.chart_cycle_seconds;resetChartCycle();
-        el('chart-settings-message').textContent='Display settings saved.';updateHistory();updateLive();
-    }catch(error){el('chart-settings-message').textContent='Unable to save display settings: '+error.message}
-    finally{button.disabled=false}
+        setAutoCycle(settings.chart_auto_cycle,settings.chart_cycle_seconds);el('chart-warning').hidden=true;
+    }catch(error){
+        el('chart-warning').textContent='Unable to save auto-switch: '+error.message;
+        el('chart-warning').hidden=false;
+    }finally{button.disabled=false}
 });
 for(const [id,mode] of [['chart-detail','detail'],['chart-daily-button','daily']])
     el(id).addEventListener('click',()=>setChartMode(mode));
@@ -660,12 +794,12 @@ function applyPanelMode(){
 for(const button of document.querySelectorAll('.panel-tabs button'))
     button.addEventListener('click',()=>{selectedPanel=button.dataset.panel;applyPanelMode()});
 applyPanelMode();
-loadGateways().catch(()=>{});
 loadChartSettings().finally(()=>updateHistory());
+showSettings();
 updateLive();
 loadEnergy();
 setInterval(updateLive,5000);
 setInterval(updateBatteryInventory,10000);
 setInterval(updateHistory,60000);
 setInterval(loadEnergy,300000);
-window.addEventListener('resize',()=>{fitDashboard();applyPanelMode()});
+window.addEventListener('resize',()=>{fitDashboard();applyPanelMode();fitSettings()});

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Energy Dashboard</title>
-  <link rel="stylesheet" href="/static/style.css?v=44">
+  <link rel="stylesheet" href="/static/style.css?v=49">
 </head>
 <body>
   <header>
@@ -12,7 +12,7 @@
     <div class="header-actions">
       <span id="updated">No samples yet</span>
       <span id="status">Connecting</span>
-      <button id="settings-open" class="icon-button" type="button" aria-label="Controller settings" aria-haspopup="dialog" aria-controls="settings-dialog" aria-expanded="false" title="Controller settings">&#9881;</button>
+      <button id="settings-open" class="icon-button" type="button" aria-label="Settings" aria-controls="settings-view" aria-expanded="false" title="Settings">&#9881;</button>
     </div>
   </header>
   <div id="notices" role="status" aria-live="polite">
@@ -77,7 +77,7 @@
         <span class="flow-label" data-route="battery-grid" hidden></span>
         <div class="flow">
         <div class="phase-monitor" aria-label="Home phase loads">
-          <span id="phase-scale" class="phase-scale"></span>
+          <div id="phase-scale" class="phase-scale"></div>
           <div id="phase-bars" class="phase-bars"></div>
           <small id="phase-message" class="phase-message" role="status">Phase loads unavailable</small>
         </div>
@@ -118,6 +118,7 @@
       <div class="chart-controls" role="group" aria-label="Chart time scale">
         <button id="chart-detail" type="button" aria-pressed="true" title="Last four hours, logarithmic time scale">Live</button>
         <button id="chart-daily-button" type="button" aria-pressed="false" title="Today, midnight to midnight">Daily</button>
+                <button id="chart-auto-switch" type="button" aria-pressed="false" title="Switch between Live and Daily using the interval in settings">Auto-switch</button>
       </div>
       <p class="legend"><span class="legend-solar">Solar</span><span class="legend-home">Home</span><span class="legend-grid">Grid</span><span id="legend-battery" class="legend-battery" hidden>Battery (%)</span></p>
       <div class="chart-viewport">
@@ -188,49 +189,75 @@
       </div>
     </section>
   </main>
-  <dialog id="settings-dialog" aria-labelledby="setup-title">
-    <section id="setup">
-      <div class="setup-heading">
-        <h2 id="setup-title">Controller setup</h2>
-        <button id="settings-close" class="icon-button" type="button" aria-label="Close settings" title="Close settings">&times;</button>
+  <div id="settings-view" class="settings-view" role="region" aria-labelledby="settings-title" hidden>
+    <div class="settings-content">
+      <div class="settings-heading">
+        <h2 id="settings-title">Settings</h2>
+        <p id="chart-settings-message" class="message" role="status" aria-live="polite"></p>
+        <button id="settings-close" type="button" class="secondary">&#8592; Back to dashboard</button>
       </div>
-      <p>Add the IP address and local API key for each controller or gateway. Keys are stored unencrypted in the application database; restrict access to the Docker volume and this dashboard.</p>
-      <ul id="gateway-list"></ul>
-      <form id="gateway-form">
-        <div class="setup-fields">
-          <label>Gateway ID<input id="gateway-id" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" placeholder="primary" autocomplete="off"></label>
-          <label>Controller IP address<input id="gateway-host" required placeholder="192.168.1.50" autocomplete="off"></label>
-          <label>API key<input id="gateway-token" type="text" required maxlength="8192" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label>Gateway type<select id="gateway-type"><option value="iq_gateway">IQ Gateway</option><option value="system_controller">System Controller</option><option value="envoy_s">Envoy-S</option></select></label>
+      <section class="settings-card" aria-labelledby="controllers-title">
+        <div class="settings-card-heading">
+          <h3 id="controllers-title">Controllers</h3>
+          <button id="gateway-add" type="button">Add controller</button>
         </div>
-        <label class="check"><input id="gateway-meter" type="checkbox" checked> Use for site consumption and grid readings</label>
-        <label class="check"><input id="gateway-tls" type="checkbox"> Verify gateway TLS certificate</label>
-        <p>Only one gateway can be the site meter. Self-signed gateway certificates require TLS verification to be off.</p>
-        <button id="gateway-save" type="submit">Add controller</button>
-        <button id="gateway-cancel" type="button" hidden>Cancel edit</button>
-        <p id="setup-message" role="status" aria-live="polite"></p>
-      </form>
-      <h3>Display settings</h3>
+        <ul id="gateway-list"></ul>
+        <p id="controllers-message" class="message" role="status" aria-live="polite"></p>
+      </section>
       <form id="chart-settings-form">
-        <label for="phase-increment">Phase scale rounding (kW)</label>
-        <input id="phase-increment" type="number" min="1" max="1000" step="1" value="2" required>
-        <label for="chart-range">Recorded statistics range</label>
-        <select id="chart-range">
-          <option value="1">1 hour</option>
-          <option value="6">6 hours</option>
-          <option value="12">12 hours</option>
-          <option value="24" selected>24 hours</option>
-          <option value="48">48 hours</option>
-          <option value="168">7 days</option>
-        </select>
-        <label class="check"><input id="chart-auto-cycle" type="checkbox"> Automatically switch between Live and Daily</label>
-        <label for="chart-cycle-seconds">Switch interval (seconds)</label>
-        <input id="chart-cycle-seconds" type="number" min="1" max="3600" step="1" value="10" required>
-        <button id="chart-settings-save" type="submit">Save display settings</button>
-        <p id="chart-settings-message" role="status" aria-live="polite"></p>
+        <div class="settings-panels">
+          <section class="settings-card" aria-labelledby="live-settings-title">
+            <h3 id="live-settings-title">Live Energy panel</h3>
+            <fieldset class="segmented">
+              <legend>Phase scale rounding</legend>
+              <label><input type="radio" name="phase-increment" value="0.2"><span>0.2 kW</span></label>
+              <label><input type="radio" name="phase-increment" value="0.5"><span>0.5 kW</span></label>
+              <label><input type="radio" name="phase-increment" value="1" checked><span>1 kW</span></label>
+            </fieldset>
+          </section>
+          <section class="settings-card" aria-labelledby="history-settings-title">
+            <h3 id="history-settings-title">Energy History &amp; statistics panels</h3>
+            <label class="field" for="chart-range">History range for recorded statistics
+              <select id="chart-range">
+                <option value="1">1 hour</option>
+                <option value="6">6 hours</option>
+                <option value="12">12 hours</option>
+                <option value="24" selected>24 hours</option>
+                <option value="48">48 hours</option>
+                <option value="168">7 days</option>
+              </select>
+            </label>
+            <label class="check"><input id="chart-auto-cycle" type="checkbox"> Auto-switch graph between Live and Daily</label>
+            <label class="field" for="chart-cycle-seconds">Auto-switch timer (seconds)
+              <input id="chart-cycle-seconds" type="number" min="1" max="3600" step="1" value="10" required>
+            </label>
+            <label class="check"><input id="chart-smoothing" type="checkbox"> Smooth graph lines</label>
+          </section>
+        </div>
       </form>
-    </section>
+    </div>
+  </div>
+  <dialog id="gateway-dialog" aria-labelledby="gateway-dialog-title">
+    <form id="gateway-form">
+      <h2 id="gateway-dialog-title">Add controller</h2>
+      <div class="setup-fields">
+        <label class="field">Gateway ID<input id="gateway-id" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" placeholder="primary" autocomplete="off"></label>
+        <label class="field">Controller IP address<input id="gateway-host" required placeholder="192.168.1.50" autocomplete="off"></label>
+        <label class="field">Gateway type<select id="gateway-type"><option value="iq_gateway">IQ Gateway</option><option value="system_controller">System Controller</option><option value="envoy_s">Envoy-S</option></select></label>
+      </div>
+      <label class="field">API token<textarea id="gateway-token" class="token" rows="5" required maxlength="8192" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+      <p class="hint"><a href="https://enphase.com/en-au/media/10291" target="_blank" rel="noopener">Enphase Knowledge Base: how to get a local API token</a>. You request it by pasting the gateway's serial number at <a href="https://entrez.enphaseenergy.com" target="_blank" rel="noopener">entrez.enphaseenergy.com</a> (Enphase App: Systems &#8594; Devices &#8594; Gateway, &ldquo;SN:&rdquo;).</p>
+      <label class="check"><input id="gateway-meter" type="checkbox"> Consumption: use for site consumption and grid readings</label>
+      <label class="check"><input id="gateway-tls" type="checkbox"> Verify TLS certificate</label>
+      <p class="hint">Only one controller can provide consumption. Leave TLS verification off for self-signed gateway certificates. API tokens are stored unencrypted and visible to anyone with dashboard access.</p>
+      <p id="setup-message" class="message" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button id="gateway-delete" type="button" class="danger">Delete</button>
+        <button id="gateway-cancel" type="button" class="secondary">Cancel</button>
+        <button id="gateway-save" type="submit">Save</button>
+      </div>
+    </form>
   </dialog>
-  <script src="/static/app.js?v=38"></script>
+  <script src="/static/app.js?v=45"></script>
 </body>
 </html>
