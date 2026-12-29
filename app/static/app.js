@@ -1,7 +1,7 @@
 const el=id=>document.getElementById(id);
 const fmt=v=>v==null?'—':Math.abs(v)>=1000?(v/1000).toFixed(2)+' kW':
     v!==0&&Math.abs(v)<1?Number(v.toPrecision(3))+' W':Math.round(v)+' W';
-let chartHours=24,chartMode='detail',lastHistory=null,lastLive=null;
+let chartHours=24,chartMode='detail',lastHistory=null,lastLive=null,lastTariff=null;
 let dashboardScale=1;
 const chartHasSoc={detail:false,daily:false};
 const statisticIds=['stat-solar','stat-home','stat-import','stat-export','stat-battery-low','stat-battery-high'];
@@ -141,6 +141,7 @@ function batterySource(d){
     return (d?.gateways||[]).find(g=>g.battery_soc!=null||g.battery_w!=null)?.gateway_id;
 }
 function batteryInventoryUnavailable(message){
+    batteryCapacityWh=null;renderBatteryTime();
     el('battery-list').replaceChildren();
     el('battery-energy').textContent='Stored energy unavailable';
     el('battery-inventory-message').textContent=message;el('battery-inventory-message').hidden=false;
@@ -161,7 +162,8 @@ function renderBatteries(data){
     });
     el('battery-list').replaceChildren(...items);
     el('battery-energy').textContent=data.stored_wh_estimate==null?'Stored energy unavailable':
-        (data.stored_wh_estimate/1000).toFixed(2)+' kWh';
+        (data.stored_wh_estimate/1000).toFixed(2)+' kW';
+    batteryCapacityWh=data.capacity_wh;renderBatteryTime();
     el('battery-inventory-message').hidden=!!data.batteries.length;
     el('battery-inventory-message').textContent=data.batteries.length?'':'No batteries reported.';
 }
@@ -196,14 +198,34 @@ function renderPhaseLoads(data){
         column.append(label,track,reading);return column;
     }):[]));
 }
-let batteryUpdating=false;
+// Estimate at the present combined power of all batteries, as [time or state, caption].
+function batteryTime(soc,power,reserve,capacityWh){
+    if(![soc,power].every(Number.isFinite))return [];
+    if(soc>=100&&power<=50)return ['','Fully charged'];
+    if(Math.abs(power)<=50)return ['','Idle'];
+    const charging=power<0;
+    if(!charging&&!Number.isFinite(reserve))return [];
+    const percent=charging?100-soc:soc-reserve;
+    if(percent<=0)return ['',charging?'Fully charged':'At reserve'];
+    if(!(capacityWh>0))return [];
+    const minutes=Math.round(percent/100*capacityWh/Math.abs(power)*60);
+    const duration=(minutes>=60?Math.floor(minutes/60)+'h ':'')+minutes%60+'m';
+    return [duration,charging?'until full':'to reserve'];
+}
+function renderBatteryTime(){
+    const [duration,label]=lastLive?.battery_present?batteryTime(lastLive.battery_soc,lastLive.battery_w,
+        lastLive.battery_reserve_percent,batteryCapacityWh):[];
+    el('runtime-value').textContent=duration??'';
+    el('runtime-label').textContent=label??'';
+}
+let batteryUpdating=false,batteryCapacityWh=null;
 async function updateBatteryInventory(){
     if(batteryUpdating||!lastLive?.battery_present)return;
     const source=batterySource(lastLive);
     if(!source){batteryInventoryUnavailable('Battery gateway unavailable.');return}
     batteryUpdating=true;
     try{
-        const data=await getApi('/api/batteries');
+        const data=await getApi('/api/batteries',60000);
         if(!lastLive?.battery_present||batterySource(lastLive)!==source)return;
         if(!data||data.gateway_id!==source||!Array.isArray(data.batteries)||!data.batteries.every(b=>b&&
             ['charging','discharging','idle','other'].includes(b.state)&&
@@ -236,10 +258,56 @@ function live(d){
         graphic.dataset.state=state;
         graphic.setAttribute('aria-label',soc==null?'Combined battery charge unavailable':
             'Combined battery charge '+soc.toFixed(0)+'%, '+state);
-        el('runtime').textContent=d.battery_runtime_hours==null?'':'To reserve: '+d.battery_runtime_hours.toFixed(1)+' h';
     }
     renderSources(d.gateways);
     el('updated').textContent=d.gateways.length?'Updated '+new Date().toLocaleTimeString():'No samples yet';
+}
+function money(value,digits=2){
+    const code=lastTariff?.currency;
+    const options={minimumFractionDigits:2,maximumFractionDigits:digits};
+    if(code)Object.assign(options,{style:'currency',currency:code,currencyDisplay:'narrowSymbol'});
+    return new Intl.NumberFormat(undefined,options).format(value);
+}
+function renderTariff(){
+    const data=lastTariff;
+    el('tariff-now').hidden=!data;
+    if(data)el('tariff-rate').textContent=money(data.rate,4)+'/kWh'+(data.until?' until '+data.until:'');
+    for(const [suffix,period] of [['',data?.today],['-seven-days',data?.seven_days]]){
+        el('tariff-cost'+suffix).textContent=period?money(period.cost):'—';
+        el('tariff-credit'+suffix).textContent=period?money(period.credit):'—';
+    }
+    const share=period=>period?Math.round(period.coverage*100)+'%':'none';
+    el('tariff-note').textContent=data?'Cost and credit are estimated from recorded readings (recorded: today '+
+        share(data.today)+', 7 days '+share(data.seven_days)+').':'Tariff unavailable from the site gateway.';
+}
+async function loadTariff(){
+    try{
+        const data=await getApi('/api/tariff?tz='+encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone),60000);
+        lastTariff=data.available?data:null;
+    }catch{lastTariff=null}
+    renderTariff();
+    if(lastHistory)chart(lastHistory);
+}
+// Label each tariff period, with a vertical line where the rate changes.
+function drawTariffPeriods(ctx,t0,end,x,h){
+    const periods=[];
+    for(const band of lastTariff?.bands??[]){
+        const start=Math.max(t0,Date.parse(band.start)),stop=Math.min(end,Date.parse(band.end));
+        if(!(stop>start))continue;
+        const previous=periods[periods.length-1];
+        // Bands split at midnight can share a rate.
+        if(previous&&previous.rate===band.rate&&previous.stop===start)previous.stop=stop;
+        else periods.push({start,stop,rate:band.rate});
+    }
+    ctx.save();ctx.font='11px Arial';ctx.textAlign='center';
+    ctx.strokeStyle=ctx.fillStyle='#d9b26a';ctx.lineWidth=1;
+    for(const period of periods){
+        const left=x(period.start),width=x(period.stop)-left;
+        if(period.start>t0){ctx.beginPath();ctx.moveTo(left,4);ctx.lineTo(left,h-35);ctx.stroke()}
+        const label=money(period.rate,4);
+        if(width>ctx.measureText(label).width+4)ctx.fillText(label,left+width/2,13);
+    }
+    ctx.restore();
 }
 function chart(history){
     for(const [mode,id] of [['detail','chart-live-plot'],['daily','chart-daily-plot']])
@@ -316,7 +384,7 @@ function drawChart(history,mode,c){
     const allPoints=[...bins.values()].sort((a,b)=>a.time-b.time);
     const points=allPoints.filter(b=>b.time>=t0&&b.time<=t1);
     const recent=new Map((lastLive?.gateways||[]).filter(g=>{
-        const age=t1-new Date(g.timestamp).getTime();return age>=0 && age<=15000;
+        const age=t1-new Date(g.timestamp).getTime();return age>=0 && age<=30000;
     }).map(g=>[g.gateway_id,g]));
     const liveSoc=recent.get(batterySource)?.battery_soc;
     const hasSoc=points.some(b=>validSoc(b.soc))||validSoc(liveSoc);
@@ -346,6 +414,7 @@ function drawChart(history,mode,c){
             Math.max(0,Math.min(1,(t-t0)/duration));
         return 45+fraction*(right-45);
     },y=v=>20+(max-v)/(max-min)*(h-55);
+    drawTariffPeriods(ctx,t0,end,x,h);
     ctx.strokeStyle='#84919a';ctx.fillStyle='#f4f6f7';ctx.font='12px Arial';
     for(const v of powerTicks(min,max)){
         const yy=y(v);ctx.beginPath();ctx.moveTo(45,yy);ctx.lineTo(right,yy);ctx.stroke();
@@ -397,7 +466,7 @@ function drawChart(history,mode,c){
         drawSeries(ctx,points,b=>b.soc,validSoc,liveSoc,t1,x,ySoc);
     }
 }
-async function getApi(path){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);try{let response;try{response=await fetch(path,{signal:controller.signal})}catch{throw Error(path+(controller.signal.aborted?': request timed out':': unable to reach the dashboard API'))}if(!response.ok)throw Error(path+': HTTP '+response.status);try{return await response.json()}catch{throw Error(path+(controller.signal.aborted?': request timed out':': invalid JSON response'))}}finally{clearTimeout(timer)}}
+async function getApi(path,timeout=10000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);try{let response;try{response=await fetch(path,{signal:controller.signal})}catch{throw Error(path+(controller.signal.aborted?': request timed out':': unable to reach the dashboard API'))}if(!response.ok)throw Error(path+': HTTP '+response.status);try{return await response.json()}catch{throw Error(path+(controller.signal.aborted?': request timed out':': invalid JSON response'))}}finally{clearTimeout(timer)}}
 let liveUpdating=false,historyUpdating=false,historyPending=false,liveStatus='Connecting',liveErrors=[],historyError=null;
 function renderNotices(){
     const errors=historyError?[...liveErrors,historyError]:liveErrors;
@@ -413,7 +482,7 @@ async function updateLive(){
         if(!d || !Array.isArray(d.gateways) || !d.errors || typeof d.errors!=='object' || Array.isArray(d.errors))throw Error('/api/live: invalid response');
         const firstLive=!lastLive,previousBatterySource=batterySource(lastLive);
         const previousReserve=lastLive?.battery_reserve_percent;
-        live(d);lastLive=d;
+        live(d);lastLive=d;renderBatteryTime();
         if(d.battery_present&&(firstLive||batterySource(d)!==previousBatterySource)){
             batteryInventoryUnavailable('Loading batteries…');updateBatteryInventory();
         }
@@ -518,7 +587,7 @@ el('gateway-delete').addEventListener('click',async()=>{
     }
     if(sequence===editSequence)el('gateway-dialog').close();
     el('controllers-message').textContent='Controller deleted.';
-    updateLive();updateHistory();loadEnergy();loadGateways().catch(()=>{});
+    updateLive();updateHistory();loadEnergy();loadTariff();loadGateways().catch(()=>{});
 });
 el('gateway-add').addEventListener('click',()=>openGatewayDialog(null));
 el('gateway-cancel').addEventListener('click',()=>el('gateway-dialog').close());
@@ -568,7 +637,7 @@ el('gateway-form').addEventListener('submit',async event=>{
     }
     if(sequence===editSequence)el('gateway-dialog').close();
     el('controllers-message').textContent='Controller saved. Checking connection...';
-    updateLive();updateHistory();loadEnergy();loadGateways().catch(()=>{});
+    updateLive();updateHistory();loadEnergy();loadTariff();loadGateways().catch(()=>{});
 });
 function setChartRange(hours){
     if(chartHours!==hours){lastHistory=null;clearStatistics()}
@@ -671,7 +740,11 @@ el('chart-auto-switch').addEventListener('click',async()=>{
 });
 for(const [id,mode] of [['chart-detail','detail'],['chart-daily-button','daily']])
     el(id).addEventListener('click',()=>setChartMode(mode));
+const batteryProfiles={'self-consumption':'Self-Consumption',savings:'Savings',savings_mode:'Savings',
+    economy:'Savings',backup:'Full Backup',backup_only:'Full Backup',fullbackup:'Full Backup'};
 function renderAdditionalSummary(data){
+    el('battery-profile').textContent=batteryProfiles[data?.battery_profile]??data?.battery_profile??'Unavailable';
+    el('grid-profile').textContent=data?.grid_profile?'Grid profile: '+data.grid_profile:'';
     const fields=[['produced-seven-days','produced_seven_days_wh'],['produced-lifetime','produced_lifetime_wh'],
         ['consumed-seven-days','consumed_seven_days_wh'],['consumed-lifetime','consumed_lifetime_wh']];
     for(const [id,key] of fields){
@@ -708,7 +781,7 @@ let energyRequest=0;
 async function loadEnergy(){
     const request=++energyRequest,fields=['produced','consumed','imported','exported','stored'];
     try{
-        const data=await getApi('/api/energy-summary');
+        const data=await getApi('/api/energy-summary',120000);
         if(request!==energyRequest)return;
         if(!Array.isArray(data.errors))throw Error('Invalid energy response');
         renderAdditionalSummary(data);
@@ -798,8 +871,11 @@ loadChartSettings().finally(()=>updateHistory());
 showSettings();
 updateLive();
 loadEnergy();
-setInterval(updateLive,5000);
-setInterval(updateBatteryInventory,10000);
-setInterval(updateHistory,60000);
-setInterval(loadEnergy,300000);
+loadTariff();
+// Hidden tabs stop asking, which lets the server slow its gateway polling.
+for(const [task,delay] of [[updateLive,5000],[loadTariff,60000],[updateBatteryInventory,60000],[updateHistory,60000],[loadEnergy,300000]])
+    setInterval(()=>{if(!document.hidden)task()},delay);
+document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden)for(const task of [updateLive,loadTariff,updateBatteryInventory,updateHistory,loadEnergy])task();
+});
 window.addEventListener('resize',()=>{fitDashboard();applyPanelMode();fitSettings()});

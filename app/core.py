@@ -1,7 +1,14 @@
+from collections import Counter
 from datetime import datetime,timezone
+import asyncio
 import math
 import xml.etree.ElementTree as ET
 import httpx
+
+# Gateway requests sent since startup, reported by /api/health to make load visible.
+request_counts=Counter()
+# Seconds each on-demand resource is reused before the gateway is asked again.
+CACHE_SECONDS={'inventory':60,'energy':300,'consumption':300,'grid':300,'tariff':900,'devices':3600,'status':86400}
 
 def timestamp(): return datetime.now(timezone.utc).isoformat()
 def num(v):
@@ -66,6 +73,8 @@ RESOURCES={
     'consumption':('/ivp/meters/reports/consumption','json'),
     'grid':('/ivp/meters/gridReading','json'),
     'production_json':('/production.json','json'),
+    'tariff':('/admin/lib/tariff','json'),
+    'status':('/ivp/sc/status','json'),
 }
 
 def normalise_batteries(inventory):
@@ -83,6 +92,7 @@ def normalise_batteries(inventory):
     devices.sort(key=lambda device:str(device.get('serial_num') or ''))
     batteries=[]
     stored=[]
+    capacities=[]
     for device in devices:
         communicating=device.get('communicating') is not False
         soc=num(device.get('percentFull')) if communicating else None
@@ -94,21 +104,43 @@ def normalise_batteries(inventory):
         reported=num(device.get('last_rpt_date'))
         batteries.append({'soc':soc,'state':status,'last_reported':reported if reported and reported>0 else None})
         stored.append(capacity*(soc/100) if capacity is not None and capacity>0 and soc is not None else None)
+        capacities.append(capacity if capacity is not None and capacity>0 else None)
     total=sum(stored) if stored and all(v is not None for v in stored) else None
-    return {'batteries':batteries,'stored_wh_estimate':total if total is not None and math.isfinite(total) else None}
+    return {'batteries':batteries,'stored_wh_estimate':total if total is not None and math.isfinite(total) else None,
+            'capacity_wh':sum(capacities) if capacities and all(v is not None for v in capacities) else None}
 
 class Gateway:
     def __init__(self,c):
         if c['type'] not in ('iq_gateway','system_controller','envoy_s'): raise ValueError('Unsupported connector')
         self.config=c
-        self.client=httpx.AsyncClient(timeout=5,verify=c.get('verify_tls',True),follow_redirects=False)
+        # One long-lived connection avoids a TLS handshake per request. The generous timeout
+        # avoids abandoning requests that a busy gateway would still have to process.
+        self.client=httpx.AsyncClient(timeout=15,verify=c.get('verify_tls',True),follow_redirects=False,
+                                      limits=httpx.Limits(max_connections=1,keepalive_expiry=120))
+        self.lock=asyncio.Lock()
+        self.cache={}
+        self.source=None
     async def close(self): await self.client.aclose()
+    async def cached(self,name,seconds):
+        # The lock sends one request at a time and lets concurrent callers share the result.
+        async with self.lock:
+            loop=asyncio.get_running_loop()
+            entry=self.cache.get(name)
+            if entry is None or loop.time()>=entry[0]:
+                try:
+                    value,lifetime=await self.get_resource(name),seconds
+                except RuntimeError as e:
+                    value,lifetime=e,min(seconds,60)
+                entry=self.cache[name]=(loop.time()+lifetime,value)
+        if isinstance(entry[1],Exception): raise RuntimeError(str(entry[1]))
+        return entry[1]
     async def get_resource(self,name):
         if name not in RESOURCES: raise ValueError('Unsupported gateway resource')
         endpoint,kind=RESOURCES[name]
         host='['+self.config['host']+']' if ':' in self.config['host'] else self.config['host']
         headers={'Accept':'application/xml' if kind=='xml' else 'application/json'}
         if name!='system': headers['Authorization']='Bearer '+self.config['token']
+        request_counts[endpoint]+=1
         try:
             response=await self.client.get('https://'+host+endpoint,headers=headers)
             response.raise_for_status()
@@ -127,13 +159,23 @@ class Gateway:
     async def read(self):
         c=self.config
         errors=[]
-        for resource,kind in [('live','live'),('production_json','production'),('energy','energy'),('production','production_v1')]:
+        # Once an endpoint has worked, only that one is requested.
+        sources=[('live','live'),('production_json','production'),('energy','energy'),('production','production_v1')]
+        for resource,kind in [self.source] if self.source else sources:
             try:
-                record=normalise(await self.get_resource(resource),c['id'],kind)
-                if record['solar_w'] is not None or record['load_w'] is not None: return record
+                async with self.lock:
+                    payload=await self.get_resource(resource)
+                record=normalise(payload,c['id'],kind)
+                if record['solar_w'] is not None or record['load_w'] is not None:
+                    self.source=(resource,kind)
+                    return record
                 errors.append(RESOURCES[resource][0]+': no supported fields')
-            except RuntimeError as e: errors.append(str(e))
+            except RuntimeError as e:
+                errors.append(str(e))
+                # An unresponsive gateway is not asked for alternatives.
+                if isinstance(e.__cause__,httpx.TransportError): raise RuntimeError('; '.join(errors)) from e
             except (ValueError,TypeError,AttributeError) as e: errors.append(RESOURCES[resource][0]+': '+type(e).__name__)
+        self.source=None
         raise RuntimeError('; '.join(errors))
 
 def battery_record(records):

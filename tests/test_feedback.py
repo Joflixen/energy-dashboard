@@ -95,12 +95,13 @@ def test_battery_endpoint_uses_battery_gateway_and_reports_errors(settings, monk
         response=client.get('/api/batteries')
         assert response.status_code==200
         assert response.json()=={'gateway_id':'primary','batteries':[{'soc':25,'state':'discharging','last_reported':1000}],
-                                 'stored_wh_estimate':1250}
+                                 'stored_wh_estimate':1250,'capacity_wh':5000}
         assert 'private-device' not in response.text
 
         async def invalid(self,name):
             return {'devices':[]}
         monkeypatch.setattr(Gateway,'get_resource',invalid)
+        state['connections'].clear()
         assert client.get('/api/batteries').status_code==502
 
 
@@ -165,6 +166,8 @@ def test_phase_samples_are_recorded_and_scale_uses_five_minute_site_averages(tmp
         assert client.post('/api/gateways',json=gateway()).status_code==201
         assert called.wait(2)
         from app.main import state
+        # A newly watching dashboard would trigger an extra poll and sample.
+        state['viewed']=float('inf')
         now=datetime.now(timezone.utc)
         for _ in range(100):
             if state['db'].execute('SELECT COUNT(*) FROM phase_samples').fetchone()[0]:
@@ -437,6 +440,10 @@ def test_energy_summary_uses_documented_meters(settings, monkeypatch):
         if name=='inventory':
             return [{'type':'ENCHARGE','devices':[{'communicating':True,'serial_num':'private'},
                                                    {'communicating':False},{'communicating':None}]}]
+        if name=='tariff':
+            return {'tariff':{'storage_settings':{'mode':'self-consumption'}}}
+        if name=='status':
+            return {'profile':{'profile_name':'Region A'}}
         raise RuntimeError('Unexpected resource')
     monkeypatch.setattr(Gateway,'read',read)
     monkeypatch.setattr(Gateway,'get_resource',resource)
@@ -452,13 +459,14 @@ def test_energy_summary_uses_documented_meters(settings, monkeypatch):
         assert details[0]['resources']['inventory']==[{'type':'ENCHARGE','devices':[
             {'communicating':True},{'communicating':False},{'communicating':None}]}]
         assert 'private' not in str(details)
-        assert 'live' in details[0]['unavailable']
+        assert 'live' not in details[0]['resources']
         assert result=={'produced_wh':2000,'consumed_wh':3000,'imported_wh':4000,'exported_wh':5000,
                         'stored_wh_estimate':4000,'produced_seven_days_wh':12000,'produced_lifetime_wh':50000,
                         'consumed_seven_days_wh':18000,'consumed_lifetime_wh':60000,
                         'grid_phases':[{'phase':'L1','voltage_v':240,'current_a':2,'frequency_hz':50,
                                         'active_w':-400,'reactive_var':30}],
                         'net_electrical':{'apparent_va':1200,'reactive_var':-100,'power_factor':.9},
+                        'battery_profile':'self-consumption','grid_profile':'Region A',
                         'equipment':[{'type':'ENCHARGE','count':3,'communicating':1,'unknown':1}],'errors':[]}
 
 

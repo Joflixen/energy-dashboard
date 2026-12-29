@@ -147,6 +147,8 @@ h2 {
 
 .flow-heading h2 { margin: 0; border: 0; }
 .flow-heading span { color: #a4acb3; font-size: .8rem; }
+.flow-heading .flow-status { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 16px; }
+.flow-status span { font-size: 1em; }
 .flow-heading strong { color: #23c0f1; font-weight: normal; }
 
 .flow-panel p,
@@ -348,8 +350,8 @@ h2 {
   max-width: 100%;
   margin-top: 6px;
 }
-#runtime { transform: translateX(-20px); }
-#runtime:empty { display: none; }
+#runtime { display: flex; flex-direction: column; align-items: center; white-space: nowrap; }
+#runtime > :empty { display: none; }
 
 .battery-large {
   position: relative;
@@ -788,7 +790,6 @@ body,
   .flow-label[data-route=grid-battery],
   .flow-label[data-route=battery-grid] { transform: translate(-100%, 0); }
   .battery-combined { left: calc(50% - var(--flow-inset)); height: calc(100% - 240px); }
-  #runtime { transform: translateX(-30px); }
   .battery-details { left: auto; right: 0; width: max(54px, 30%); }
   /* Keep the phone meter clear of the individual battery status column. */
   .battery-large { width: min(50%, max(20px, calc(200% - 108px))); }

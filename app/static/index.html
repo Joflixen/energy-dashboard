@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Energy Dashboard</title>
-  <link rel="stylesheet" href="/static/style.css?v=49">
+  <link rel="stylesheet" href="/static/style.css?v=52">
 </head>
 <body>
   <header>
@@ -28,7 +28,10 @@
     <section id="panel-flow" class="flow-panel">
       <div class="flow-heading">
         <h2>Live Energy</h2>
-        <span>Profile <strong>Unavailable</strong></span>
+        <span class="flow-status">
+          <span id="tariff-now" hidden>Rate <strong id="tariff-rate"></strong></span>
+          <span>Profile <strong id="battery-profile">Unavailable</strong></span>
+        </span>
       </div>
       <div class="flow-body">
         <svg class="flow-lines" viewBox="0 0 300 300" preserveAspectRatio="none" aria-hidden="true">
@@ -102,7 +105,7 @@
             </div>
             <div class="battery-readings">
               <small id="battery-energy" title="Estimated stored energy">Stored energy unavailable</small>
-              <small id="runtime"></small>
+              <div id="runtime"><strong id="runtime-value"></strong><small id="runtime-label"></small></div>
             </div>
           </div>
           <div class="battery-details">
@@ -153,8 +156,11 @@
             <tbody>
               <tr><th>Produced</th><td id="energy-produced">—</td><td id="energy-produced-seven-days">—</td><td id="energy-produced-lifetime">—</td></tr>
               <tr><th>Consumed</th><td id="energy-consumed">—</td><td id="energy-consumed-seven-days">—</td><td id="energy-consumed-lifetime">—</td></tr>
+              <tr><th>Import cost</th><td id="tariff-cost">—</td><td id="tariff-cost-seven-days">—</td><td>—</td></tr>
+              <tr><th>Feed-in credit</th><td id="tariff-credit">—</td><td id="tariff-credit-seven-days">—</td><td>—</td></tr>
             </tbody>
           </table>
+          <p id="tariff-note"></p>
           <h3>Grid &amp; storage</h3>
           <div class="summary-pairs summary-storage">
             <div><span>Import · meter total</span><strong id="energy-imported">—</strong></div>
@@ -169,6 +175,7 @@
             <tbody id="grid-measurements"><tr><td colspan="6">Grid measurements unavailable.</td></tr></tbody>
           </table>
           <p id="grid-net"></p>
+          <p id="grid-profile"></p>
         </div>
         <div class="summary-group">
           <h3>Recorded statistics</h3>
@@ -258,6 +265,6 @@
       </div>
     </form>
   </dialog>
-  <script src="/static/app.js?v=45"></script>
+  <script src="/static/app.js?v=51"></script>
 </body>
 </html>

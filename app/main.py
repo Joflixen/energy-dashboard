@@ -8,19 +8,27 @@ import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.core import Gateway, RESOURCES, aggregate, battery_record, nested, normalise_batteries, num
+from app import tariff as tariffs
+from app.core import (CACHE_SECONDS, Gateway, RESOURCES, aggregate, battery_record, nested, normalise_batteries,
+                      num, request_counts)
 
 log = logging.getLogger(__name__)
 state = {'latest': {}, 'errors': {}, 'config': {}, 'gateways': [], 'db': None}
 CHART_RANGES = (1, 6, 12, 24, 48, 168)
 CHART_CYCLE_MAX_SECONDS = 3600
 PHASE_INCREMENTS_KW = (0.2, 0.5, 1)
+POLL_SECONDS = 10
+# Kept under the 30-second history bucket so recorded history has no holes.
+IDLE_POLL_SECONDS = 25
+VIEWER_TIMEOUT_SECONDS = 30
+MAX_BACKOFF_SECONDS = 120
 LEGACY_PHASE_INCREMENT_MAX_KW = 1000
 SETTINGS_KEYS = ('chart_range_hours', 'chart_auto_cycle', 'chart_cycle_seconds', 'chart_smoothing', 'phase_increment_kw')
 
@@ -62,20 +70,44 @@ def refresh_gateways():
     state['wake'].set()
 
 
+def connection_key(config):
+    return tuple(config[key] for key in ('id', 'type', 'host', 'token', 'verify_tls'))
+
+
+def connection(config):
+    """The shared client for a gateway, so every caller uses one connection and cache."""
+    key = connection_key(config)
+    if key not in state['connections']:
+        state['connections'][key] = Gateway(config)
+    return state['connections'][key]
+
+
+def poll_delay(config):
+    """Seconds until the next live reading: slower when no dashboard is watching."""
+    interval = config.get('poll_seconds', POLL_SECONDS)
+    watched = asyncio.get_running_loop().time() - state['viewed'] < VIEWER_TIMEOUT_SECONDS
+    return interval if watched else max(interval, IDLE_POLL_SECONDS)
+
+
 async def poll(config, db):
-    clients = []
     revision = -1
+    failures, retry_at = {}, {}
+    loop = asyncio.get_running_loop()
     try:
         while True:
             if revision != state['revision']:
-                for client in clients:
-                    await client.close()
-                clients = [Gateway(c) for c in state['gateways']]
+                current = {connection_key(c) for c in state['gateways']}
+                for key in [key for key in state['connections'] if key not in current]:
+                    await state['connections'].pop(key).close()
+                failures, retry_at = {}, {}
                 revision = state['revision']
             state['wake'].clear()
-            for gateway in clients:
+            for gateway in [connection(c) for c in state['gateways']]:
+                if loop.time() < retry_at.get(gateway.config['id'], 0):
+                    continue
                 try:
                     record = await gateway.read()
+                    failures.pop(gateway.config['id'], None)
                     if revision != state['revision']:
                         break
                     state['latest'][gateway.config['id']] = record
@@ -102,14 +134,18 @@ async def poll(config, db):
                     state['latest'].pop(gateway.config['id'], None)
                     state['errors'][gateway.config['id']] = str(error)
                     log.warning('Gateway %s: %s', gateway.config['id'], error)
+                    # Back off so a struggling gateway gets room to recover.
+                    count = failures[gateway.config['id']] = min(failures.get(gateway.config['id'], 0) + 1, 6)
+                    delay = min(config.get('poll_seconds', POLL_SECONDS) * 2 ** count, MAX_BACKOFF_SECONDS)
+                    retry_at[gateway.config['id']] = loop.time() + delay
             if revision != state['revision']:
                 continue
             try:
-                await asyncio.wait_for(state['wake'].wait(), timeout=config.get('poll_seconds', 5))
+                await asyncio.wait_for(state['wake'].wait(), timeout=poll_delay(config))
             except asyncio.TimeoutError:
                 pass
     finally:
-        for client in clients:
+        for client in state['connections'].values():
             await client.close()
 
 
@@ -117,7 +153,7 @@ async def poll(config, db):
 async def lifespan(app):
     state.update(latest={}, errors={}, config={}, gateways=[], db=None, revision=0, wake=asyncio.Event(),
                  chart_range_hours=24, chart_auto_cycle=False, chart_cycle_seconds=10, chart_smoothing=False,
-                 phase_increment_kw=1)
+                 phase_increment_kw=1, connections={}, viewed=float('-inf'))
     config = {}
     config_path = os.getenv('CONFIG_PATH')
     if config_path:
@@ -218,11 +254,16 @@ def index():
 
 @app.get('/api/health')
 def health():
-    return {'status': 'ok', 'connected': len(state['latest']), 'errors': state['errors']}
+    return {'status': 'ok', 'connected': len(state['latest']), 'errors': state['errors'],
+            'gateway_requests': dict(request_counts)}
 
 
 @app.get('/api/live')
-def live():
+async def live():
+    now = asyncio.get_running_loop().time()
+    if now - state['viewed'] >= VIEWER_TIMEOUT_SECONDS:
+        state['wake'].set()
+    state['viewed'] = now
     config = state['config']
     result = aggregate(list(state['latest'].values()), state['gateways'], config.get('battery'))
     phases = result['phase_load_w']
@@ -377,13 +418,11 @@ async def gateway_data(gateway_id: str, resource: str):
     config = next((g for g in state['gateways'] if g['id'] == gateway_id), None)
     if config is None:
         raise HTTPException(status_code=404, detail='Gateway not found')
-    gateway = Gateway(config)
     try:
-        return {'gateway_id': gateway_id, 'resource': resource, 'data': await gateway.get_resource(resource)}
+        data = await connection(config).cached(resource, CACHE_SECONDS.get(resource, 10))
+        return {'gateway_id': gateway_id, 'resource': resource, 'data': data}
     except RuntimeError as error:
         raise HTTPException(status_code=502, detail=str(error))
-    finally:
-        await gateway.close()
 
 @app.get('/api/batteries')
 async def batteries():
@@ -392,9 +431,8 @@ async def batteries():
     config = next((g for g in state['gateways'] if record and g['id'] == record['gateway_id']), None)
     if config is None:
         raise HTTPException(status_code=503, detail='Battery gateway unavailable')
-    gateway = Gateway(config)
     try:
-        result = normalise_batteries(await gateway.get_resource('inventory'))
+        result = normalise_batteries(await connection(config).cached('inventory', CACHE_SECONDS['inventory']))
         if revision != state['revision']:
             raise HTTPException(status_code=409, detail='Gateway settings changed; retry')
         return dict(result, gateway_id=config['id'])
@@ -403,8 +441,6 @@ async def batteries():
     except ValueError:
         log.warning('Invalid battery inventory from gateway %s', config['id'])
         raise HTTPException(status_code=502, detail='Invalid battery inventory')
-    finally:
-        await gateway.close()
 
 
 def nonnegative(value):
@@ -456,24 +492,23 @@ async def energy_summary():
     errors = []
 
     async def collect(config):
-        gateway = Gateway(config)
-        names = ['energy', 'live', 'meters', 'readings', 'inverters', 'system', 'production']
+        gateway = connection(config)
+        # Only what the dashboard displays is requested.
+        names = ['energy']
         if config['site_meter']:
-            names += ['consumption', 'devices', 'grid', 'inventory']
-        try:
-            results = await asyncio.gather(*(gateway.get_resource(name) for name in names), return_exceptions=True)
-            data, unavailable = {}, {}
-            for name, result in zip(names, results):
-                if isinstance(result, Exception):
-                    message = str(result) if isinstance(result, RuntimeError) else name + ' unavailable'
-                    unavailable[name] = message
-                    if name in ('energy', 'consumption', 'devices', 'grid', 'inventory'):
-                        errors.append(config['id'] + ': ' + message)
-                else:
-                    data[name] = result
-            return config['id'], (data, unavailable)
-        finally:
-            await gateway.close()
+            names += ['consumption', 'devices', 'grid', 'inventory', 'tariff', 'status']
+        results = await asyncio.gather(*(gateway.cached(name, CACHE_SECONDS[name]) for name in names),
+                                       return_exceptions=True)
+        data, unavailable = {}, {}
+        for name, result in zip(names, results):
+            if isinstance(result, Exception):
+                message = str(result) if isinstance(result, RuntimeError) else name + ' unavailable'
+                unavailable[name] = message
+                if name in ('energy', 'consumption', 'devices', 'grid', 'inventory'):
+                    errors.append(config['id'] + ': ' + message)
+            else:
+                data[name] = result
+        return config['id'], (data, unavailable)
 
     collected = dict(await asyncio.gather(*(collect(config) for config in configs)))
     records = {key: data for key, (data, _) in collected.items()}
@@ -493,10 +528,13 @@ async def energy_summary():
               'consumed_wh': None, 'imported_wh': None, 'exported_wh': None, 'stored_wh_estimate': None,
               'produced_seven_days_wh': None, 'produced_lifetime_wh': None,
               'consumed_seven_days_wh': None, 'consumed_lifetime_wh': None,
-              'grid_phases': None, 'equipment': None, 'net_electrical': None}
+              'grid_phases': None, 'equipment': None, 'net_electrical': None,
+              'battery_profile': None, 'grid_profile': None}
     result['gateway_measurements'] = [
         {'gateway_id': config['id'],
-         'resources': {name: public_measurements(value) for name, value in collected[config['id']][0].items()},
+         # Tariff and status hold settings rather than measurements.
+         'resources': {name: public_measurements(value) for name, value in collected[config['id']][0].items()
+                       if name not in ('tariff', 'status')},
          'unavailable': collected[config['id']][1]}
         for config in configs]
     for period, field in [('seven_days', 'wattHoursSevenDays'), ('lifetime', 'wattHoursLifetime')]:
@@ -512,6 +550,10 @@ async def energy_summary():
             result['produced_' + period + '_wh'] = sum(values)
     if site:
         data = records[site['id']]
+        for key, path in [('battery_profile', ('tariff', 'tariff', 'storage_settings', 'mode')),
+                          ('grid_profile', ('status', 'profile', 'profile_name'))]:
+            value = nested(data, *path)
+            result[key] = value if isinstance(value, str) and value else None
         result['consumed_wh'] = nonnegative(nested(data.get('energy'), 'consumption', 'eim', 'wattHoursToday'))
         if result['consumed_wh'] is None:
             errors.append(site['id'] + ': consumed energy unavailable')
@@ -569,6 +611,52 @@ async def energy_summary():
         errors.append('Add a controller to show energy totals')
     result['errors'] = errors
     return result
+
+
+@app.get('/api/tariff')
+async def tariff(tz: str = 'UTC'):
+    # The viewer's timezone avoids asking the gateway for its own.
+    site = next((g for g in state['gateways'] if g['site_meter']), None)
+    if state['db'] is None or site is None:
+        return {'available': False}
+    try:
+        zone = ZoneInfo(tz)
+        raw = await connection(site).cached('tariff', CACHE_SECONDS['tariff'])
+        schedule = raw.get('tariff') if isinstance(raw, dict) else None
+        if not isinstance(schedule, dict):
+            raise ValueError('Gateway did not supply a tariff')
+        now = datetime.now(zone)
+        today = now.date()
+        periods = tariffs.bands(schedule, today - timedelta(days=1), 3, zone)
+        current = next(((start, end, rate) for start, end, rate in periods if start <= now < end), None)
+        if current is None:
+            return {'available': False}
+        sell = next((rate for start, end, rate in tariffs.day_segments(schedule, today, 'sell')
+                     if start <= now.hour * 60 + now.minute < end), 0)
+        week = datetime.combine(today - timedelta(days=6), datetime.min.time(), zone)
+        # A reading covers the time until the next one; longer pauses are gaps, not usage.
+        max_gap = max(60, 3 * state['config'].get('poll_seconds', POLL_SECONDS))
+        minutes = state['db'].execute('''
+            SELECT CAST(strftime('%s', timestamp) AS INTEGER) / 60 * 60 AS minute,
+                   SUM(MAX(grid_w, 0) * seconds), SUM(MAX(-grid_w, 0) * seconds), SUM(seconds)
+            FROM (SELECT timestamp, grid_w,
+                         (julianday(LEAD(timestamp) OVER (ORDER BY timestamp)) - julianday(timestamp)) * 86400 AS seconds
+                  FROM samples WHERE gateway_id=? AND timestamp>=?)
+            WHERE grid_w IS NOT NULL AND seconds>0 AND seconds<=?
+            GROUP BY minute''', (site['id'], week.astimezone(timezone.utc).isoformat(), max_gap)).fetchall()
+        midnight = datetime.combine(today, datetime.min.time(), zone)
+        code = nested(schedule, 'currency', 'code')
+        return {'available': True, 'currency': code if isinstance(code, str) else None,
+                'rate': current[2], 'sell': sell,
+                # A flat tariff has no next change to report.
+                'until': current[1].strftime('%H:%M') if current[1] - now <= timedelta(hours=24) else None,
+                'bands': [{'start': start.isoformat(), 'end': end.isoformat(), 'rate': rate}
+                          for start, end, rate in periods],
+                'today': tariffs.costs(schedule, minutes, zone, midnight, now),
+                'seven_days': tariffs.costs(schedule, minutes, zone, week, now)}
+    except (RuntimeError, ValueError, KeyError, AttributeError, TypeError, sqlite3.Error) as error:
+        log.warning('Tariff unavailable: %s', error)
+        return {'available': False}
 
 
 async def gateway_input(request, gateway_id=None):

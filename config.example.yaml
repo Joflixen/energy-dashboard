@@ -1,5 +1,5 @@
 site: Home
-poll_seconds: 5
+poll_seconds: 10
 battery:
   usable_capacity_kwh: null # optional fallback if device does not report it
   reserve_percent: 10
