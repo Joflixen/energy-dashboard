@@ -1,6 +1,7 @@
 """Read-only interpretation of the gateway's /admin/lib/tariff schedule."""
 import math
-from datetime import datetime, time, timedelta
+from calendar import monthrange
+from datetime import datetime, time, timedelta, timezone
 
 WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 
@@ -26,6 +27,41 @@ def _season(seasons, date):
     # Before the first start date of the year, the last season is still running.
     started = [season for start, season in dated if start <= (date.month, date.day)]
     return started[-1] if started else dated[-1][1]
+
+
+def standard_zone(zone, year):
+    """The zone's offset without daylight saving, for when automatic adjustment is off."""
+    return timezone(min(datetime(year, month, 1, tzinfo=zone).utcoffset() for month in (1, 7)))
+
+
+def billing_start(today, months, day, month):
+    """First day of the current cycle; cycles are `months` long and line up with `day`/`month`."""
+    for back in range(months + 1):
+        year, index = divmod(today.year * 12 + today.month - 1 - back, 12)
+        if (index + 1 - month) % months:
+            continue
+        # A cycle starting on the 31st begins on the last day of a shorter month.
+        start = today.replace(year=year, month=index + 1, day=min(day, monthrange(year, index + 1)[1]))
+        if start <= today:
+            return start
+
+
+def billing_end(start, months, day):
+    """Last day of the cycle that begins on `start`."""
+    year, index = divmod(start.year * 12 + start.month - 1 + months, 12)
+    following = start.replace(year=year, month=index + 1, day=min(day, monthrange(year, index + 1)[1]))
+    return following - timedelta(days=1)
+
+
+def with_feed_in(tariff, fallback):
+    """Return (tariff, from_gateway); `fallback` is the sell rate when the gateway supplies none."""
+    single = tariff.get('single_rate')
+    single = single if isinstance(single, dict) else {}
+    seasonal = [period.get('rate') for season in tariff.get('seasons_sell') or []
+                for days in season.get('days') or [] for period in days.get('periods') or []]
+    if any(_rate(rate) for rate in [single.get('sell'), *seasonal]):
+        return tariff, True
+    return {**tariff, 'single_rate': {**single, 'sell': fallback}, 'seasons_sell': []}, False
 
 
 def day_segments(tariff, date, key='rate'):
@@ -74,10 +110,13 @@ def bands(tariff, first, days, zone):
 
 
 def costs(tariff, minutes, zone, since, now):
-    """Total (epoch, import_ws, export_ws, seconds) minute rows from `since` to `now`."""
+    """Total (epoch, import_ws, export_ws, seconds, solar_ws, load_ws) minute rows from `since` to `now`.
+
+    Produced and consumed energy are valued at the import rate in force at the time.
+    """
     cache = {}
-    imported = exported = cost = credit = covered = 0.0
-    for epoch, import_ws, export_ws, seconds in minutes:
+    imported = exported = cost = credit = covered = produced = consumed = 0.0
+    for epoch, import_ws, export_ws, seconds, solar_ws, load_ws in minutes:
         if epoch < since.timestamp():
             continue
         local = datetime.fromtimestamp(epoch, zone)
@@ -91,10 +130,13 @@ def costs(tariff, minutes, zone, since, now):
         exported += export_ws / 3600000
         cost += import_ws / 3600000 * rates[0]
         credit += export_ws / 3600000 * rates[1]
+        produced += solar_ws / 3600000 * rates[0]
+        consumed += load_ws / 3600000 * rates[0]
         covered += seconds
     if not covered:
         return None
     elapsed = now.timestamp() - since.timestamp()
     return {'import_kwh': round(imported, 3), 'export_kwh': round(exported, 3),
             'cost': round(cost, 2), 'credit': round(credit, 2),
+            'produced_value': round(produced, 2), 'consumed_value': round(consumed, 2),
             'coverage': min(1.0, round(covered / elapsed, 3)) if elapsed > 0 else 1.0}

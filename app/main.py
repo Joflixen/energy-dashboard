@@ -30,7 +30,23 @@ IDLE_POLL_SECONDS = 25
 VIEWER_TIMEOUT_SECONDS = 30
 MAX_BACKOFF_SECONDS = 120
 LEGACY_PHASE_INCREMENT_MAX_KW = 1000
-SETTINGS_KEYS = ('chart_range_hours', 'chart_auto_cycle', 'chart_cycle_seconds', 'chart_smoothing', 'phase_increment_kw')
+SETTINGS_KEYS = ('chart_range_hours', 'chart_auto_cycle', 'chart_cycle_seconds', 'chart_smoothing', 'phase_increment_kw',
+                 'timezone', 'auto_dst', 'billing_months', 'billing_day', 'billing_month', 'feed_in_rate')
+MAX_FEED_IN_RATE = 10
+BILLING_CHOICES = {'billing_months': (1, 2, 3), 'billing_day': range(1, 32), 'billing_month': range(1, 13)}
+
+
+def valid_timezone(name):
+    # 'auto' follows the viewing device.
+    if name == 'auto':
+        return True
+    if not isinstance(name, str):
+        return False
+    try:
+        ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return False
+    return True
 
 
 def validate_config(config):
@@ -153,7 +169,8 @@ async def poll(config, db):
 async def lifespan(app):
     state.update(latest={}, errors={}, config={}, gateways=[], db=None, revision=0, wake=asyncio.Event(),
                  chart_range_hours=24, chart_auto_cycle=False, chart_cycle_seconds=10, chart_smoothing=False,
-                 phase_increment_kw=1, connections={}, viewed=float('-inf'))
+                 phase_increment_kw=1, timezone='auto', auto_dst=True, billing_months=1, billing_day=1,
+                 billing_month=1, feed_in_rate=0, connections={}, viewed=float('-inf'))
     config = {}
     config_path = os.getenv('CONFIG_PATH')
     if config_path:
@@ -210,6 +227,26 @@ async def lifespan(app):
             # Whole-kW values saved by earlier versions fall back to the largest supported step.
             elif not (value.isdigit() and 1 <= int(value) <= LEGACY_PHASE_INCREMENT_MAX_KW):
                 state['errors']['settings'] = 'Invalid saved phase rounding; using 1 kW'
+        for key, value in db.execute("SELECT key,value FROM settings WHERE key IN ('timezone','auto_dst')").fetchall():
+            if key == 'timezone' and valid_timezone(value):
+                state[key] = value
+            elif key == 'auto_dst' and value in ('true', 'false'):
+                state[key] = value == 'true'
+            else:
+                state['errors']['settings'] = 'Invalid saved time settings; using defaults for invalid values'
+        for key, value in db.execute("SELECT key,value FROM settings WHERE key LIKE 'billing_%'").fetchall():
+            if key in BILLING_CHOICES and value.isdigit() and int(value) in BILLING_CHOICES[key]:
+                state[key] = int(value)
+            else:
+                state['errors']['settings'] = 'Invalid saved billing cycle; using defaults for invalid values'
+        saved_feed_in = db.execute("SELECT value FROM settings WHERE key='feed_in_rate'").fetchone()
+        if saved_feed_in:
+            try:
+                rate = float(saved_feed_in[0])
+                if not 0 <= rate <= MAX_FEED_IN_RATE: raise ValueError()
+                state['feed_in_rate'] = rate
+            except (TypeError, ValueError):
+                state['errors']['settings'] = 'Invalid saved feed-in tariff; using 0'
         db.commit()
         state['db'] = db
         refresh_gateways()
@@ -372,12 +409,26 @@ async def save_settings(request: Request):
     if type(increment) not in (int, float) or increment not in PHASE_INCREMENTS_KW:
         raise HTTPException(status_code=400, detail='Phase rounding must be 0.2, 0.5 or 1 kW')
     increment = PHASE_INCREMENTS_KW[PHASE_INCREMENTS_KW.index(increment)]
+    zone_name = data.get('timezone', state['timezone'])
+    if not valid_timezone(zone_name):
+        raise HTTPException(status_code=400, detail='Choose a supported timezone')
+    auto_dst = data.get('auto_dst', state['auto_dst'])
+    if type(auto_dst) is not bool:
+        raise HTTPException(status_code=400, detail='Automatic daylight saving must be true or false')
+    billing = {key: data.get(key, state[key]) for key in BILLING_CHOICES}
+    if any(type(value) is not int or value not in BILLING_CHOICES[key] for key, value in billing.items()):
+        raise HTTPException(status_code=400, detail='Choose a supported billing cycle')
+    feed_in = data.get('feed_in_rate', state['feed_in_rate'])
+    if type(feed_in) not in (int, float) or not 0 <= feed_in <= MAX_FEED_IN_RATE:
+        raise HTTPException(status_code=400, detail='Feed-in tariff must be between 0 and 10 per kWh')
     try:
         with state['db']:
             state['db'].executemany('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)', [
                 ('chart_range_hours', str(hours)), ('chart_auto_cycle', str(enabled).lower()),
                 ('chart_cycle_seconds', str(seconds)), ('chart_smoothing', str(smoothing).lower()),
-                ('phase_increment_kw', str(increment))])
+                ('phase_increment_kw', str(increment)), ('timezone', zone_name),
+                ('auto_dst', str(auto_dst).lower()), *((key, str(value)) for key, value in billing.items()),
+                ('feed_in_rate', str(feed_in))])
     except sqlite3.Error:
         log.error('Unable to save chart settings')
         raise HTTPException(status_code=503, detail='Unable to save chart settings')
@@ -386,6 +437,10 @@ async def save_settings(request: Request):
     state['chart_cycle_seconds'] = seconds
     state['chart_smoothing'] = smoothing
     state['phase_increment_kw'] = increment
+    state['timezone'] = zone_name
+    state['auto_dst'] = auto_dst
+    state.update(billing)
+    state['feed_in_rate'] = feed_in
     state['errors'].pop('settings', None)
     return {key: state[key] for key in SETTINGS_KEYS}
 
@@ -613,18 +668,94 @@ async def energy_summary():
     return result
 
 
-@app.get('/api/tariff')
-async def tariff(tz: str = 'UTC'):
-    # The viewer's timezone avoids asking the gateway for its own.
+def viewer_zone(tz):
+    # The viewer's timezone (unless one is configured) avoids asking the gateway for its own.
+    zone = ZoneInfo(tz if state['timezone'] == 'auto' else state['timezone'])
+    return zone if state['auto_dst'] else tariffs.standard_zone(zone, datetime.now(zone).year)
+
+
+def max_sample_gap():
+    # A reading covers the time until the next one; longer pauses are gaps, not usage.
+    return max(60, 3 * state['config'].get('poll_seconds', POLL_SECONDS))
+
+
+def energy_minutes(site_id, since):
+    # Grid and load come from the site meter; solar from every gateway.
+    ids = [g['id'] for g in state['gateways']]
+    return state['db'].execute(f'''
+        SELECT CAST(strftime('%s', timestamp) AS INTEGER) / 60 * 60 AS minute,
+               TOTAL(CASE WHEN gateway_id=? THEN MAX(grid_w, 0) * seconds END),
+               TOTAL(CASE WHEN gateway_id=? THEN MAX(-grid_w, 0) * seconds END),
+               TOTAL(CASE WHEN gateway_id=? AND grid_w IS NOT NULL THEN seconds END),
+               TOTAL(MAX(solar_w, 0) * seconds),
+               TOTAL(CASE WHEN gateway_id=? THEN MAX(load_w, 0) * seconds END)
+        FROM (SELECT gateway_id, timestamp, solar_w, load_w, grid_w,
+                     (julianday(LEAD(timestamp) OVER (PARTITION BY gateway_id ORDER BY timestamp))
+                      - julianday(timestamp)) * 86400 AS seconds
+              FROM samples WHERE gateway_id IN ({','.join('?' * len(ids))}) AND timestamp>=?)
+        WHERE seconds>0 AND seconds<=?
+        GROUP BY minute''', (*[site_id] * 4, *ids, since.astimezone(timezone.utc).isoformat(),
+                             max_sample_gap())).fetchall()
+
+
+async def tariff_schedule(site):
+    """The gateway's tariff with the feed-in rate to apply, and whether the gateway supplied that rate."""
+    raw = await connection(site).cached('tariff', CACHE_SECONDS['tariff'])
+    schedule = raw.get('tariff') if isinstance(raw, dict) else None
+    if not isinstance(schedule, dict):
+        raise ValueError('Gateway did not supply a tariff')
+    return tariffs.with_feed_in(schedule, state['feed_in_rate'])
+
+
+@app.get('/api/billing')
+async def billing(tz: str = 'UTC'):
+    """Totals for the current billing cycle, from recorded readings."""
     site = next((g for g in state['gateways'] if g['site_meter']), None)
     if state['db'] is None or site is None:
         return {'available': False}
     try:
-        zone = ZoneInfo(tz)
-        raw = await connection(site).cached('tariff', CACHE_SECONDS['tariff'])
-        schedule = raw.get('tariff') if isinstance(raw, dict) else None
-        if not isinstance(schedule, dict):
-            raise ValueError('Gateway did not supply a tariff')
+        zone = viewer_zone(tz)
+        now = datetime.now(zone)
+        start = tariffs.billing_start(now.date(), state['billing_months'], state['billing_day'], state['billing_month'])
+        since = datetime.combine(start, datetime.min.time(), zone)
+        ids = [g['id'] for g in state['gateways']]
+        produced, consumed, covered = state['db'].execute(f'''
+            SELECT SUM(MAX(solar_w, 0) * seconds) / 3600000,
+                   SUM(CASE WHEN gateway_id=? THEN MAX(load_w, 0) * seconds END) / 3600000,
+                   SUM(CASE WHEN gateway_id=? AND load_w IS NOT NULL THEN seconds END)
+            FROM (SELECT gateway_id, solar_w, load_w,
+                         (julianday(LEAD(timestamp) OVER (PARTITION BY gateway_id ORDER BY timestamp))
+                          - julianday(timestamp)) * 86400 AS seconds
+                  FROM samples WHERE gateway_id IN ({','.join('?' * len(ids))}) AND timestamp>=?)
+            WHERE seconds>0 AND seconds<=?''',
+            (site['id'], site['id'], *ids, since.astimezone(timezone.utc).isoformat(), max_sample_gap())).fetchone()
+        elapsed = (now - since).total_seconds()
+        end = tariffs.billing_end(start, state['billing_months'], state['billing_day'])
+        result = {'available': True, 'start': start.isoformat(), 'end': end.isoformat(),
+                  'produced_kwh': produced, 'consumed_kwh': consumed,
+                  'coverage': min(1.0, (covered or 0) / elapsed) if elapsed > 0 else 0,
+                  'cost': None, 'credit': None, 'produced_value': None, 'consumed_value': None}
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
+        log.warning('Billing totals unavailable: %s', error)
+        return {'available': False}
+    try:
+        schedule, _ = await tariff_schedule(site)
+        totals = tariffs.costs(schedule, energy_minutes(site['id'], since), zone, since, now)
+        if totals:
+            result.update({key: totals[key] for key in ('cost', 'credit', 'produced_value', 'consumed_value')})
+    except (RuntimeError, ValueError, KeyError, AttributeError, TypeError, sqlite3.Error) as error:
+        log.warning('Billing cost unavailable: %s', error)
+    return result
+
+
+@app.get('/api/tariff')
+async def tariff(tz: str = 'UTC'):
+    site = next((g for g in state['gateways'] if g['site_meter']), None)
+    if state['db'] is None or site is None:
+        return {'available': False}
+    try:
+        zone = viewer_zone(tz)
+        schedule, feed_in_from_gateway = await tariff_schedule(site)
         now = datetime.now(zone)
         today = now.date()
         periods = tariffs.bands(schedule, today - timedelta(days=1), 3, zone)
@@ -634,20 +765,11 @@ async def tariff(tz: str = 'UTC'):
         sell = next((rate for start, end, rate in tariffs.day_segments(schedule, today, 'sell')
                      if start <= now.hour * 60 + now.minute < end), 0)
         week = datetime.combine(today - timedelta(days=6), datetime.min.time(), zone)
-        # A reading covers the time until the next one; longer pauses are gaps, not usage.
-        max_gap = max(60, 3 * state['config'].get('poll_seconds', POLL_SECONDS))
-        minutes = state['db'].execute('''
-            SELECT CAST(strftime('%s', timestamp) AS INTEGER) / 60 * 60 AS minute,
-                   SUM(MAX(grid_w, 0) * seconds), SUM(MAX(-grid_w, 0) * seconds), SUM(seconds)
-            FROM (SELECT timestamp, grid_w,
-                         (julianday(LEAD(timestamp) OVER (ORDER BY timestamp)) - julianday(timestamp)) * 86400 AS seconds
-                  FROM samples WHERE gateway_id=? AND timestamp>=?)
-            WHERE grid_w IS NOT NULL AND seconds>0 AND seconds<=?
-            GROUP BY minute''', (site['id'], week.astimezone(timezone.utc).isoformat(), max_gap)).fetchall()
+        minutes = energy_minutes(site['id'], week)
         midnight = datetime.combine(today, datetime.min.time(), zone)
         code = nested(schedule, 'currency', 'code')
         return {'available': True, 'currency': code if isinstance(code, str) else None,
-                'rate': current[2], 'sell': sell,
+                'rate': current[2], 'sell': sell, 'feed_in_from_gateway': feed_in_from_gateway,
                 # A flat tariff has no next change to report.
                 'until': current[1].strftime('%H:%M') if current[1] - now <= timedelta(hours=24) else None,
                 'bands': [{'start': start.isoformat(), 'end': end.isoformat(), 'rate': rate}

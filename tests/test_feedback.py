@@ -326,8 +326,11 @@ def test_24_hour_history_is_not_limited_to_5000_samples(settings):
 
 def test_chart_range_persists_and_rejects_invalid_values(settings):
     with TestClient(app) as client:
-        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'chart_smoothing':False,'phase_increment_kw':1}
-        saved={'chart_range_hours':168,'chart_auto_cycle':True,'chart_cycle_seconds':7,'chart_smoothing':True,'phase_increment_kw':0.2}
+        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'chart_smoothing':False,'phase_increment_kw':1,'timezone':'auto','auto_dst':True,'billing_months':1,'billing_day':1,'billing_month':1,'feed_in_rate':0}
+        saved={'chart_range_hours':168,'chart_auto_cycle':True,'chart_cycle_seconds':7,'chart_smoothing':True,'phase_increment_kw':0.2,'timezone':'Australia/Sydney','auto_dst':False,'billing_months':3,'billing_day':9,'billing_month':10,'feed_in_rate':0.04}
+        for invalid in ({'billing_months':4},{'billing_day':0},{'billing_month':13},{'billing_day':True},
+                        {'feed_in_rate':-1},{'feed_in_rate':11},{'feed_in_rate':'0.04'}):
+            assert client.put('/api/settings',json=invalid).status_code==400
         assert client.put('/api/settings',json=saved).json()==saved
         # The Auto-switch button saves only its own setting.
         assert client.put('/api/settings',json={'chart_auto_cycle':False}).json()=={**saved,'chart_auto_cycle':False}
@@ -340,6 +343,9 @@ def test_chart_range_persists_and_rejects_invalid_values(settings):
             assert client.put('/api/settings',json={'chart_range_hours':24,'chart_cycle_seconds':seconds}).status_code==400
         for increment in (0,2,5,0.3,True,'0.5'):
             assert client.put('/api/settings',json={'chart_range_hours':24,'phase_increment_kw':increment}).status_code==400
+        for zone in ('Nowhere/City','America','',None,5):
+            assert client.put('/api/settings',json={'timezone':zone}).status_code==400
+        assert client.put('/api/settings',json={'auto_dst':1}).status_code==400
         assert client.put('/api/settings',json={'chart_range_hours':6}).json()=={**saved,'chart_range_hours':6}
     with TestClient(app) as client:
         assert client.get('/api/settings').json()=={**saved,'chart_range_hours':6}
@@ -352,7 +358,7 @@ def test_invalid_saved_chart_cycle_settings_are_reported(settings):
                                 [('chart_auto_cycle','invalid'),('chart_cycle_seconds','0')])
         state['db'].commit()
     with TestClient(app) as client:
-        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'chart_smoothing':False,'phase_increment_kw':1}
+        assert client.get('/api/settings').json()=={'chart_range_hours':24,'chart_auto_cycle':False,'chart_cycle_seconds':10,'chart_smoothing':False,'phase_increment_kw':1,'timezone':'auto','auto_dst':True,'billing_months':1,'billing_day':1,'billing_month':1,'feed_in_rate':0}
         assert 'settings' in client.get('/api/live').json()['errors']
 
 def test_legacy_whole_kw_phase_increment_becomes_one(settings):

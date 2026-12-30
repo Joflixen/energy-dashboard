@@ -2,6 +2,29 @@ const el=id=>document.getElementById(id);
 const fmt=v=>v==null?'—':Math.abs(v)>=1000?(v/1000).toFixed(2)+' kW':
     v!==0&&Math.abs(v)<1?Number(v.toPrecision(3))+' W':Math.round(v)+' W';
 let chartHours=24,chartMode='detail',lastHistory=null,lastLive=null,lastTariff=null;
+// All times are shown in the configured zone, or this device's zone when set to 'auto'.
+const deviceZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+let timeZone='auto',autoDst=true,zoneFormat=null;
+function setTimeZone(zone,dst){
+    timeZone=zone;autoDst=dst;zoneFormat=null;
+}
+function rawOffset(t){
+    zoneFormat??=new Intl.DateTimeFormat('en-US',{timeZone:timeZone==='auto'?deviceZone:timeZone,hourCycle:'h23',
+        year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'});
+    const p=Object.fromEntries(zoneFormat.formatToParts(t).map(part=>[part.type,Number(part.value)]));
+    return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second)-Math.floor(t/1000)*1000;
+}
+function zoneOffset(t){
+    if(autoDst)return rawOffset(t);
+    const year=new Date(t).getUTCFullYear();
+    return Math.min(rawOffset(Date.UTC(year,0,1)),rawOffset(Date.UTC(year,6,1)));
+}
+// A Date whose UTC fields hold the local wall-clock time.
+const wallTime=t=>new Date(t+zoneOffset(t));
+function startOfDay(t,addDays=0){
+    const wall=wallTime(t),guess=Date.UTC(wall.getUTCFullYear(),wall.getUTCMonth(),wall.getUTCDate()+addDays);
+    return guess-zoneOffset(guess-zoneOffset(guess));
+}
 let dashboardScale=1;
 const chartHasSoc={detail:false,daily:false};
 const statisticIds=['stat-solar','stat-home','stat-import','stat-export','stat-battery-low','stat-battery-high'];
@@ -155,7 +178,7 @@ function renderBatteries(data){
         item.className='battery-item';item.dataset.state=battery.state;item.setAttribute('role','group');
         item.setAttribute('aria-label','Battery '+(index+1)+', '+charge+', '+labels[battery.state]);
         item.title='Battery '+(index+1)+' · '+(battery.last_reported==null?'Report time unavailable':
-            'Reported at '+new Date(battery.last_reported*1000).toLocaleString());
+            'Reported at '+wallTime(battery.last_reported*1000).toLocaleString([],{timeZone:'UTC'}));
         name.textContent=charge;
         bar.className='battery-bar';bar.setAttribute('aria-hidden','true');fill.style.height=(battery.soc??0)+'%';bar.append(fill);
         state.textContent=labels[battery.state];item.append(bar,name,state);return item;
@@ -163,7 +186,9 @@ function renderBatteries(data){
     el('battery-list').replaceChildren(...items);
     el('battery-energy').textContent=data.stored_wh_estimate==null?'Stored energy unavailable':
         (data.stored_wh_estimate/1000).toFixed(2)+' kW';
+    const capacityChanged=batteryCapacityWh!==data.capacity_wh;
     batteryCapacityWh=data.capacity_wh;renderBatteryTime();
+    if(capacityChanged&&lastHistory)chart(lastHistory);
     el('battery-inventory-message').hidden=!!data.batteries.length;
     el('battery-inventory-message').textContent=data.batteries.length?'':'No batteries reported.';
 }
@@ -260,7 +285,7 @@ function live(d){
             'Combined battery charge '+soc.toFixed(0)+'%, '+state);
     }
     renderSources(d.gateways);
-    el('updated').textContent=d.gateways.length?'Updated '+new Date().toLocaleTimeString():'No samples yet';
+    el('updated').textContent=d.gateways.length?'Updated '+wallTime(Date.now()).toLocaleTimeString([],{timeZone:'UTC'}):'No samples yet';
 }
 function money(value,digits=2){
     const code=lastTariff?.currency;
@@ -272,17 +297,45 @@ function renderTariff(){
     const data=lastTariff;
     el('tariff-now').hidden=!data;
     if(data)el('tariff-rate').textContent=money(data.rate,4)+'/kWh'+(data.until?' until '+data.until:'');
-    for(const [suffix,period] of [['',data?.today],['-seven-days',data?.seven_days]]){
-        el('tariff-cost'+suffix).textContent=period?money(period.cost):'—';
-        el('tariff-credit'+suffix).textContent=period?money(period.credit):'—';
+    for(const [suffix,period] of [['',data?.today],['-seven-days',data?.seven_days],['-billing',lastBilling]]){
+        const show=(id,value)=>el(id+suffix).textContent=Number.isFinite(value)?money(value):'—';
+        show('value-produced',period?.produced_value);
+        show('value-consumed',period?.consumed_value);
+        show('tariff-cost',period?.cost);
+        show('tariff-credit',period?.credit);
+        show('tariff-net',Number.isFinite(period?.cost)?period.cost-period.credit:null);
     }
-    const share=period=>period?Math.round(period.coverage*100)+'%':'none';
-    el('tariff-note').textContent=data?'Cost and credit are estimated from recorded readings (recorded: today '+
-        share(data.today)+', 7 days '+share(data.seven_days)+').':'Tariff unavailable from the site gateway.';
+    const day=(iso,options)=>new Date(iso+'T00:00Z').toLocaleDateString([],{...options,timeZone:'UTC'});
+    el('tariff-note').textContent=lastBilling?'Billing cycle is '+day(lastBilling.start,{day:'numeric',month:'short'})+
+        ' – '+day(lastBilling.end,{day:'numeric',month:'short',year:'numeric'}):
+        data?'':'Tariff unavailable from the site gateway.';
+    showFeedInRate();
+}
+let feedInRate=0;
+// A rate supplied by the gateway takes priority over the configured one.
+function showFeedInRate(){
+    const input=el('feed-in-rate'),supplied=!!lastTariff?.feed_in_from_gateway;
+    input.disabled=supplied;
+    input.title=supplied?'Supplied by the gateway':'Used because the gateway supplies no feed-in tariff';
+    if(document.activeElement!==input)input.value=String(supplied?lastTariff.sell:feedInRate);
+}
+let lastBilling=null;
+function renderBilling(){
+    const data=lastBilling;
+    for(const name of ['produced','consumed'])
+        el('energy-'+name+'-billing').textContent=Number.isFinite(data?.[name+'_kwh'])?data[name+'_kwh'].toFixed(2)+' kWh':'—';
+    renderTariff();
+}
+async function loadBilling(){
+    try{
+        const data=await getApi('/api/billing?tz='+encodeURIComponent(deviceZone),60000);
+        lastBilling=data.available?data:null;
+    }catch{lastBilling=null}
+    renderBilling();
 }
 async function loadTariff(){
     try{
-        const data=await getApi('/api/tariff?tz='+encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone),60000);
+        const data=await getApi('/api/tariff?tz='+encodeURIComponent(deviceZone),60000);
         lastTariff=data.available?data:null;
     }catch{lastTariff=null}
     renderTariff();
@@ -363,11 +416,9 @@ function powerTicks(min,max){
 function drawChart(history,mode,c){
     const dpr=(devicePixelRatio||1)*dashboardScale,w=Math.max(280,c.clientWidth),h=Math.max(100,c.clientHeight);
     c.width=w*dpr;c.height=h*dpr;const ctx=c.getContext('2d');ctx.scale(dpr,dpr);
-    const t1=Date.now(),today=new Date(t1);
-    today.setHours(0,0,0,0);
-    const tomorrow=new Date(today);tomorrow.setDate(tomorrow.getDate()+1);
-    const t0=mode==='daily'?today.getTime():t1-4*3600000;
-    const end=mode==='daily'?tomorrow.getTime():t1,duration=end-t0,bins=new Map();
+    const t1=Date.now(),today=startOfDay(t1),tomorrow=startOfDay(t1,1);
+    const t0=mode==='daily'?today:t1-4*3600000;
+    const end=mode==='daily'?tomorrow:t1,duration=end-t0,bins=new Map();
     const validSoc=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100;
     const validPower=v=>typeof v==='number'&&Number.isFinite(v);
     const batterySource=history.battery_source??(lastLive?.gateways||[]).find(g=>g.battery_soc!=null||g.battery_w!=null)?.gateway_id;
@@ -442,7 +493,7 @@ function drawChart(history,mode,c){
         }
     }else if(mode==='daily'){
         const hourLabel=t=>{
-            const hour=new Date(t).getHours();
+            const hour=wallTime(t).getUTCHours();
             return (hour%12||12)+(hour<12?'am':'pm');
         };
         const first=hourLabel(t0),last=hourLabel(end),lastX=axisLabelX(last,end);
@@ -465,6 +516,38 @@ function drawChart(history,mode,c){
         ctx.strokeStyle=batteryColor;ctx.fillStyle=batteryColor;
         drawSeries(ctx,points,b=>b.soc,validSoc,liveSoc,t1,x,ySoc);
     }
+    if(mode!=='daily'||!(Math.abs(lastLive?.battery_w)>50))return;
+    let target;
+    if(lastLive.battery_w>0){
+        const loads=points.filter(b=>b.time>=t1-300000&&validPower(b.load)).map(b=>b.load);
+        if(validPower(site?.load_w))loads.push(site.load_w);
+        if(validSoc(reserve)&&liveSoc>reserve)target=predictSoc(liveSoc,reserve,batteryCapacityWh,
+            loads.reduce((sum,v)=>sum+v,0)/loads.length,t1,end);
+    }else{
+        // Grid charging is steady, so use its present rate; solar varies, so average what the home leaves over.
+        let chargeW=-lastLive.battery_w;
+        if(!(site?.grid_w>100)){
+            let energy=0,seconds=0;
+            for(const b of points){
+                const solar=series[0].value(b);
+                if(b.time<t1-900000||!validPower(solar)||!validPower(b.load))continue;
+                energy+=(solar-b.load)*b.interval;seconds+=b.interval;
+            }
+            chargeW=energy/seconds;
+        }
+        target=predictSoc(liveSoc,100,batteryCapacityWh,chargeW,t1,end);
+    }
+    if(target){
+        ctx.save();ctx.strokeStyle=batteryColor;ctx.setLineDash([2,4]);
+        ctx.beginPath();ctx.moveTo(x(t1),ySoc(liveSoc));ctx.lineTo(x(target.time),ySoc(target.soc));
+        ctx.stroke();ctx.restore();
+    }
+}
+// Where the battery will be if this power keeps moving it towards the limit, stopping there or at the end of chart.
+function predictSoc(soc,limit,capacityWh,watts,now,end){
+    if(![soc,limit,capacityWh,watts].every(Number.isFinite)||!(soc!==limit&&capacityWh>0&&watts>0))return null;
+    const reached=now+Math.abs(limit-soc)/100*capacityWh/watts*3600000,time=Math.min(reached,end);
+    return {time,soc:soc+(limit-soc)*(time-now)/(reached-now)};
 }
 async function getApi(path,timeout=10000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);try{let response;try{response=await fetch(path,{signal:controller.signal})}catch{throw Error(path+(controller.signal.aborted?': request timed out':': unable to reach the dashboard API'))}if(!response.ok)throw Error(path+': HTTP '+response.status);try{return await response.json()}catch{throw Error(path+(controller.signal.aborted?': request timed out':': invalid JSON response'))}}finally{clearTimeout(timer)}}
 let liveUpdating=false,historyUpdating=false,historyPending=false,liveStatus='Connecting',liveErrors=[],historyError=null;
@@ -587,7 +670,7 @@ el('gateway-delete').addEventListener('click',async()=>{
     }
     if(sequence===editSequence)el('gateway-dialog').close();
     el('controllers-message').textContent='Controller deleted.';
-    updateLive();updateHistory();loadEnergy();loadTariff();loadGateways().catch(()=>{});
+    updateLive();updateHistory();loadEnergy();loadTariff();loadBilling();loadGateways().catch(()=>{});
 });
 el('gateway-add').addEventListener('click',()=>openGatewayDialog(null));
 el('gateway-cancel').addEventListener('click',()=>el('gateway-dialog').close());
@@ -637,7 +720,7 @@ el('gateway-form').addEventListener('submit',async event=>{
     }
     if(sequence===editSequence)el('gateway-dialog').close();
     el('controllers-message').textContent='Controller saved. Checking connection...';
-    updateLive();updateHistory();loadEnergy();loadTariff();loadGateways().catch(()=>{});
+    updateLive();updateHistory();loadEnergy();loadTariff();loadBilling();loadGateways().catch(()=>{});
 });
 function setChartRange(hours){
     if(chartHours!==hours){lastHistory=null;clearStatistics()}
@@ -651,6 +734,9 @@ function validChartSettings(settings){
     return settings&&[1,6,12,24,48,168].includes(settings.chart_range_hours)&&
         typeof settings.chart_auto_cycle==='boolean'&&Number.isInteger(settings.chart_cycle_seconds)&&
         typeof settings.chart_smoothing==='boolean'&&
+        [1,2,3].includes(settings.billing_months)&&Number.isInteger(settings.billing_day)&&
+        Number.isInteger(settings.billing_month)&&Number.isFinite(settings.feed_in_rate)&&
+        typeof settings.timezone==='string'&&typeof settings.auto_dst==='boolean'&&
         settings.chart_cycle_seconds>=1&&settings.chart_cycle_seconds<=3600&&
         [.2,.5,1].includes(settings.phase_increment_kw);
 }
@@ -695,7 +781,49 @@ async function loadChartSettings(){
         return false;
     }
 }
+function addZoneOption(parent,value,label){
+    const option=document.createElement('option');
+    option.value=value;option.textContent=label;parent.append(option);
+}
+function fillTimeZones(){
+    const select=el('time-zone'),regions=new Map();
+    select.options[0].textContent='Automatic (this device: '+deviceZone+')';
+    addZoneOption(select,'UTC','UTC');
+    for(const zone of Intl.supportedValuesOf('timeZone')){
+        const [region,...city]=zone.split('/');
+        if(!city.length)continue;
+        if(!regions.has(region)){
+            const group=document.createElement('optgroup');group.label=region;
+            regions.set(region,group);select.append(group);
+        }
+        addZoneOption(regions.get(region),zone,city.join(' / ').replaceAll('_',' '));
+    }
+}
+fillTimeZones();
+for(let day=1;day<=31;day++)addZoneOption(el('billing-day'),day,day);
+for(let month=0;month<12;month++)
+    addZoneOption(el('billing-month'),month+1,new Date(Date.UTC(2000,month)).toLocaleDateString([],{month:'long',timeZone:'UTC'}));
+let billingKey='';
+function applyBillingSettings(settings){
+    el('billing-months').value=settings.billing_months;el('billing-day').value=settings.billing_day;
+    el('billing-month').value=settings.billing_month;
+    feedInRate=settings.feed_in_rate;showFeedInRate();
+    const key=[settings.billing_months,settings.billing_day,settings.billing_month,settings.feed_in_rate,
+        settings.timezone,settings.auto_dst].join();
+    if(key!==billingKey){billingKey=key;loadTariff();loadBilling()}
+}
+function applyTimeSettings(zone,dst){
+    // A saved zone may be an alias this browser does not list.
+    if(![...el('time-zone').options].some(option=>option.value===zone))addZoneOption(el('time-zone'),zone,zone);
+    el('time-zone').value=zone;el('auto-dst').checked=dst;
+    if(zone===timeZone&&dst===autoDst)return;
+    setTimeZone(zone,dst);
+    if(lastHistory)chart(lastHistory);
+    loadTariff();
+}
 function applyChartSettings(settings){
+    applyTimeSettings(settings.timezone,settings.auto_dst);
+    applyBillingSettings(settings);
     setChartRange(settings.chart_range_hours);
     el('chart-cycle-seconds').value=String(settings.chart_cycle_seconds);
     document.querySelector(`[name="phase-increment"][value="${settings.phase_increment_kw}"]`).checked=true;
@@ -713,7 +841,13 @@ el('chart-settings-form').addEventListener('change',event=>{
         {'chart-range':{chart_range_hours:Number(input.value)},
             'chart-auto-cycle':{chart_auto_cycle:input.checked},
             'chart-cycle-seconds':{chart_cycle_seconds:Number(input.value)},
-            'chart-smoothing':{chart_smoothing:input.checked}}[input.id];
+            'chart-smoothing':{chart_smoothing:input.checked},
+            'time-zone':{timezone:input.value},
+            'auto-dst':{auto_dst:input.checked},
+            'billing-months':{billing_months:Number(input.value)},
+            'billing-day':{billing_day:Number(input.value)},
+            'billing-month':{billing_month:Number(input.value)},
+            'feed-in-rate':{feed_in_rate:Number(input.value)}}[input.id];
     message.textContent='Saving...';
     settingsSave=settingsSave.then(async()=>{
         try{
@@ -745,8 +879,7 @@ const batteryProfiles={'self-consumption':'Self-Consumption',savings:'Savings',s
 function renderAdditionalSummary(data){
     el('battery-profile').textContent=batteryProfiles[data?.battery_profile]??data?.battery_profile??'Unavailable';
     el('grid-profile').textContent=data?.grid_profile?'Grid profile: '+data.grid_profile:'';
-    const fields=[['produced-seven-days','produced_seven_days_wh'],['produced-lifetime','produced_lifetime_wh'],
-        ['consumed-seven-days','consumed_seven_days_wh'],['consumed-lifetime','consumed_lifetime_wh']];
+    const fields=[['produced-seven-days','produced_seven_days_wh'],['consumed-seven-days','consumed_seven_days_wh']];
     for(const [id,key] of fields){
         const value=data?.[key];
         el('energy-'+id).textContent=Number.isFinite(value)&&value>=0?(value/1000).toFixed(2)+' kWh':'—';
@@ -873,9 +1006,9 @@ updateLive();
 loadEnergy();
 loadTariff();
 // Hidden tabs stop asking, which lets the server slow its gateway polling.
-for(const [task,delay] of [[updateLive,5000],[loadTariff,60000],[updateBatteryInventory,60000],[updateHistory,60000],[loadEnergy,300000]])
+for(const [task,delay] of [[updateLive,5000],[loadTariff,60000],[updateBatteryInventory,60000],[updateHistory,60000],[loadEnergy,300000],[loadBilling,300000]])
     setInterval(()=>{if(!document.hidden)task()},delay);
 document.addEventListener('visibilitychange',()=>{
-    if(!document.hidden)for(const task of [updateLive,loadTariff,updateBatteryInventory,updateHistory,loadEnergy])task();
+    if(!document.hidden)for(const task of [updateLive,loadTariff,updateBatteryInventory,updateHistory,loadEnergy,loadBilling])task();
 });
 window.addEventListener('resize',()=>{fitDashboard();applyPanelMode();fitSettings()});

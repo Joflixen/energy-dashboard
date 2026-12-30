@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Energy Dashboard</title>
-  <link rel="stylesheet" href="/static/style.css?v=52">
+  <link rel="stylesheet" href="/static/style.css?v=54">
 </head>
 <body>
   <header>
@@ -146,21 +146,23 @@
             <thead><tr><th>Phase</th><th>Live</th><th>24h peak</th></tr></thead>
             <tbody id="phase-summary"><tr><td colspan="3">Phase loads unavailable.</td></tr></tbody>
           </table>
-          <h3>Solar sources</h3>
-          <ul id="sources"><li>No live source data available.</li></ul>
+          <h3>Grid electrical</h3>
+          <table aria-label="Grid electrical measurements">
+            <thead><tr><th>Phase</th><th>V</th><th>A</th><th>Hz</th><th>W</th><th>var</th></tr></thead>
+            <tbody id="grid-measurements"><tr><td colspan="6">Grid measurements unavailable.</td></tr></tbody>
+          </table>
+          <p id="grid-net"></p>
+          <p id="grid-profile"></p>
         </div>
         <div class="summary-group">
           <h3>Energy totals</h3>
           <table aria-label="Energy totals">
-            <thead><tr><th></th><th>Today</th><th>7 days</th><th>Lifetime</th></tr></thead>
+            <thead><tr><th></th><th>Today</th><th>7 days</th><th>Billing cycle</th></tr></thead>
             <tbody>
-              <tr><th>Produced</th><td id="energy-produced">—</td><td id="energy-produced-seven-days">—</td><td id="energy-produced-lifetime">—</td></tr>
-              <tr><th>Consumed</th><td id="energy-consumed">—</td><td id="energy-consumed-seven-days">—</td><td id="energy-consumed-lifetime">—</td></tr>
-              <tr><th>Import cost</th><td id="tariff-cost">—</td><td id="tariff-cost-seven-days">—</td><td>—</td></tr>
-              <tr><th>Feed-in credit</th><td id="tariff-credit">—</td><td id="tariff-credit-seven-days">—</td><td>—</td></tr>
+              <tr><th>Produced</th><td id="energy-produced">—</td><td id="energy-produced-seven-days">—</td><td id="energy-produced-billing">—</td></tr>
+              <tr><th>Consumed</th><td id="energy-consumed">—</td><td id="energy-consumed-seven-days">—</td><td id="energy-consumed-billing">—</td></tr>
             </tbody>
           </table>
-          <p id="tariff-note"></p>
           <h3>Grid &amp; storage</h3>
           <div class="summary-pairs summary-storage">
             <div><span>Import · meter total</span><strong id="energy-imported">—</strong></div>
@@ -169,13 +171,18 @@
           </div>
         </div>
         <div class="summary-group">
-          <h3>Grid electrical</h3>
-          <table aria-label="Grid electrical measurements">
-            <thead><tr><th>Phase</th><th>V</th><th>A</th><th>Hz</th><th>W</th><th>var</th></tr></thead>
-            <tbody id="grid-measurements"><tr><td colspan="6">Grid measurements unavailable.</td></tr></tbody>
+          <h3>Energy costs</h3>
+          <table aria-label="Energy costs">
+            <thead><tr><th></th><th>Today</th><th>7 days</th><th>Billing cycle</th></tr></thead>
+            <tbody>
+              <tr><th>Produced</th><td id="value-produced">—</td><td id="value-produced-seven-days">—</td><td id="value-produced-billing">—</td></tr>
+              <tr><th>Consumed</th><td id="value-consumed">—</td><td id="value-consumed-seven-days">—</td><td id="value-consumed-billing">—</td></tr>
+              <tr><th>Import cost</th><td id="tariff-cost">—</td><td id="tariff-cost-seven-days">—</td><td id="tariff-cost-billing">—</td></tr>
+              <tr><th>Feed-in credit</th><td id="tariff-credit">—</td><td id="tariff-credit-seven-days">—</td><td id="tariff-credit-billing">—</td></tr>
+              <tr><th>Net cost</th><td id="tariff-net">—</td><td id="tariff-net-seven-days">—</td><td id="tariff-net-billing">—</td></tr>
+            </tbody>
           </table>
-          <p id="grid-net"></p>
-          <p id="grid-profile"></p>
+          <p id="tariff-note"></p>
         </div>
         <div class="summary-group">
           <h3>Recorded statistics</h3>
@@ -190,6 +197,8 @@
           </div>
           <h3>Equipment communication</h3>
           <div id="equipment-summary">Equipment communication unavailable.</div>
+          <h3>Solar sources</h3>
+          <ul id="sources"><li>No live source data available.</li></ul>
         </div>
       </div>
       <p id="energy-message" role="status" aria-live="polite">Loading energy totals...</p>
@@ -240,6 +249,34 @@
             </label>
             <label class="check"><input id="chart-smoothing" type="checkbox"> Smooth graph lines</label>
           </section>
+          <section class="settings-card" aria-labelledby="time-settings-title">
+            <h3 id="time-settings-title">Region &amp; time</h3>
+            <label class="field" for="time-zone">Region / timezone
+              <select id="time-zone"><option value="auto">Automatic (this device)</option></select>
+            </label>
+            <label class="check"><input id="auto-dst" type="checkbox" checked> Auto daylight savings</label>
+          </section>
+          <section class="settings-card" aria-labelledby="billing-settings-title">
+            <h3 id="billing-settings-title">Billing cycle</h3>
+            <div class="field-row">
+              <label class="field" for="billing-months">Cycle length
+                <select id="billing-months">
+                  <option value="1">Monthly</option>
+                  <option value="2">Two monthly</option>
+                  <option value="3">Quarterly</option>
+                </select>
+              </label>
+              <label class="field" for="billing-day">Start day
+                <select id="billing-day"></select>
+              </label>
+              <label class="field" for="billing-month">Start month
+                <select id="billing-month"></select>
+              </label>
+              <label class="field" for="feed-in-rate">Feed-in $/kWh
+                <input id="feed-in-rate" type="number" min="0" max="10" step="0.001" value="0" required>
+              </label>
+            </div>
+          </section>
         </div>
       </form>
     </div>
@@ -265,6 +302,6 @@
       </div>
     </form>
   </dialog>
-  <script src="/static/app.js?v=51"></script>
+  <script src="/static/app.js?v=56"></script>
 </body>
 </html>
